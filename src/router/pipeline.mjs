@@ -195,7 +195,16 @@ export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) 
   let allTraces = bestAttempt.traces;
   const allVias = bestAttempt.vias;
 
-  // Phase 3: Collision-Checked Trombone Meander Length Matching
+  // Phase 3: Collision-Safe 45-Degree High-Speed Corner Mitering (run BEFORE length matching so miters never drift final skew!)
+  const enableMiter = constraints.enable45Miter !== false;
+  let miterStats = { totalCorners: 0, miteredCorners: 0, miterRatePct: 0 };
+  if (enableMiter) {
+    const mitered = apply45DegreeMitering(allTraces, allVias, placedPads, pcb, stackup, constraints);
+    allTraces = mitered.traces;
+    miterStats = mitered.stats;
+  }
+
+  // Phase 4: Collision-Checked Trombone Meander Length Matching (exact post-miter convergence!)
   const tuningGroups = [
     ...diffPairs.map((dp) => ({
       name: dp.name || `${dp.pos}/${dp.neg}`,
@@ -214,15 +223,6 @@ export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) 
   ];
 
   const lengthMatchingResults = tuneEqualLengthGroups(tuningGroups, allTraces, allVias, placedPads, pcb, stackup, constraints);
-
-  // Phase 4: Collision-Safe 45-Degree High-Speed Corner Mitering
-  const enableMiter = constraints.enable45Miter !== false;
-  let miterStats = { totalCorners: 0, miteredCorners: 0, miterRatePct: 0 };
-  if (enableMiter) {
-    const mitered = apply45DegreeMitering(allTraces, allVias, placedPads, pcb, stackup, constraints);
-    allTraces = mitered.traces;
-    miterStats = mitered.stats;
-  }
 
   // Enrich differential pair solutions with actual coupled parallelism ratio
   const enrichedDiffSolutions = diffSolutions.map((dp) => {

@@ -114,7 +114,7 @@ export function validateFormatFile(filePath, cli = null) {
 /**
  * Headless JLCEDA Pro verification + native copper pour rebuild + live DRC & Ratline count.
  */
-export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, cli = null) {
+function runLiveEdaRebuildAndVerifyOnce(projectTargetPath, constraints = {}, cli = null) {
   const eda = cli || detectEdaCli();
   if (!eda.found) return { skipped: true, ok: false, reason: eda.hint };
 
@@ -206,8 +206,8 @@ export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, 
     });
     const invRes = runRawCli(
       eda.executable,
-      ['invoke', '--session', sessionId, '--args', argsJson, '--code-file', toForwardSlash(tmpScript), '--timeout', '90000'],
-      100000,
+      ['invoke', '--session', sessionId, '--args', argsJson, '--code-file', toForwardSlash(tmpScript), '--timeout', '60000'],
+      65000,
     );
     if (!invRes.json?.ok) {
       return { skipped: false, ok: false, stage: 'invoke', error: invRes.json?.error?.message || invRes.stderr || '无头调用失败' };
@@ -228,4 +228,11 @@ export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, 
     }
     runRawCli(eda.executable, ['session', 'close', '--session', sessionId, '--destroy'], 15000);
   }
+}
+
+export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, cli = null) {
+  const first = runLiveEdaRebuildAndVerifyOnce(projectTargetPath, constraints, cli);
+  if (first.ok || first.skipped) return first;
+  // Automatic single retry against transient Electron headless renderer startup timeouts
+  return runLiveEdaRebuildAndVerifyOnce(projectTargetPath, constraints, cli);
 }

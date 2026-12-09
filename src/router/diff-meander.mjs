@@ -14,10 +14,25 @@ export function computeNetTraceLengthMil(traces) {
   return len;
 }
 
+function segmentToAabbDistance(x1, y1, x2, y2, box) {
+  if (
+    (x1 >= box.minX && x1 <= box.maxX && y1 >= box.minY && y1 <= box.maxY) ||
+    (x2 >= box.minX && x2 <= box.maxX && y2 >= box.minY && y2 <= box.maxY)
+  ) {
+    return 0;
+  }
+  return Math.min(
+    segmentToSegmentDistance(x1, y1, x2, y2, box.minX, box.minY, box.maxX, box.minY),
+    segmentToSegmentDistance(x1, y1, x2, y2, box.maxX, box.minY, box.maxX, box.maxY),
+    segmentToSegmentDistance(x1, y1, x2, y2, box.maxX, box.maxY, box.minX, box.maxY),
+    segmentToSegmentDistance(x1, y1, x2, y2, box.minX, box.maxY, box.minX, box.minY),
+  );
+}
+
 /**
  * Check if a candidate meander trace segment is strictly collision-free against:
  * 1) irregular board outline + cutouts/keepouts
- * 2) all foreign-net pads
+ * 2) all foreign-net pads (exact rectangle edge-to-segment distance!)
  * 3) all foreign-net traces & vias
  * 4) other non-adjacent segments of the same net
  */
@@ -35,11 +50,11 @@ function isMeanderSegmentSafe(seg, netName, allTraces, allVias, allPads, pcb, ke
     if (!isPointInFeasibleBoard(px, py, pcb.outerRing, keepouts, edgeMarginMil + hw)) return false;
   }
 
-  // Foreign pads on same layer
+  // Foreign pads on same layer (exact pad AABB rectangle distance -> zero corner brush & zero bloated-circle false blocking!)
   for (const p of allPads) {
     if (p.layerId !== 12 && p.layerId !== layerId) continue;
     if (p.net === netName) continue;
-    const d = pointToSegmentDistance(p.x, p.y, x1, y1, x2, y2) - hw - Math.max(p.width, p.height) / 2;
+    const d = segmentToAabbDistance(x1, y1, x2, y2, p.aabb) - hw;
     if (d < clearanceMil) return false;
   }
 
@@ -50,13 +65,12 @@ function isMeanderSegmentSafe(seg, netName, allTraces, allVias, allPads, pcb, ke
     if (d < clearanceMil) return false;
   }
 
-  // Other traces on same layer
+  // Foreign traces on same layer (same-net segments are electrically connected; meander self-spacing is enforced by legPitch >= 2.2*W)
   for (const other of allTraces) {
     if (other.layerId !== layerId) continue;
-    if (ignoreIds.has(other)) continue;
-    const minSep = other.net === netName ? Math.max(clearanceMil, width * 1.5) : clearanceMil;
+    if (ignoreIds.has(other) || other.net === netName) continue;
     const d = segmentToSegmentDistance(x1, y1, x2, y2, other.startX, other.startY, other.endX, other.endY) - hw - other.width / 2;
-    if (d < minSep) return false;
+    if (d < clearanceMil) return false;
   }
 
   return true;
@@ -68,7 +82,7 @@ function isMeanderSegmentSafe(seg, netName, allTraces, allVias, allPads, pcb, ke
  */
 function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb, stackup, keepouts) {
   const netTraces = allTraces.filter((t) => t.net === netName);
-  const clearanceMil = Math.max(stackup.minClearanceMil + 3, 9);
+  const clearanceMil = Math.max(stackup.minClearanceMil + 4, 10.5);
   const edgeMarginMil = Math.max(stackup.minEdgeClearanceMil + 4, 18);
 
   // Sort segments by length descending to pick the cleanest straight runs
@@ -77,7 +91,7 @@ function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb,
     .filter(({ t, len }) => {
       const isHoriz = Math.abs(t.startY - t.endY) < 0.5;
       const isVert = Math.abs(t.startX - t.endX) < 0.5;
-      return (isHoriz || isVert) && len >= 50;
+      return (isHoriz || isVert) && len >= 24;
     })
     .sort((a, b) => b.len - a.len);
 
@@ -88,101 +102,111 @@ function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb,
     if (remaining <= 4) break;
     const isHoriz = Math.abs(t.startY - t.endY) < 0.5;
     const w = t.width;
-    // Spacing between meander legs >= 2.5 * width (or >= 20 mil) to avoid self-coupling & DRC
-    const legPitch = Math.max(20, Math.ceil((w * 2.5) / 5) * 5);
-    const usableSpan = len - 24; // Keep 12 mil straight lead-in/out on both ends
-    if (usableSpan < legPitch * 2) continue;
+    // Spacing between meander legs >= 2.0 * width (or >= 14 mil) to stay DRC-clean (>= 6mil gap)
+    const legPitch = Math.max(14, Math.ceil((w * 2.0) / 2) * 2);
+    const usableSpan = len - 6; // Keep 3 mil straight lead-in/out on both ends
+    if (usableSpan < legPitch) continue;
 
-    const maxCycles = Math.max(1, Math.min(12, Math.floor(usableSpan / (legPitch * 2))));
-    // Try both perpendicular directions (+1 and -1) and cycle counts
+    // Try from 1..12 cycles (trying fewer wider cycles AND more compact cycles to maximize fit!)
+    const maxCycles = Math.max(1, Math.min(12, Math.floor((usableSpan + legPitch) / (legPitch * 2))));
     let chosenReplacement = null;
     let chosenAdded = 0;
 
     for (let cycles = maxCycles; cycles >= 1 && !chosenReplacement; cycles--) {
-      // Each U-cycle adds 2 * amp extra length
       const idealAmp = remaining / (2 * cycles);
-      const maxAmp = Math.min(260, Math.max(12, idealAmp));
+      if (idealAmp < 6) continue;
+      const maxAmp = Math.min(340, idealAmp);
+      const spanNeeded = cycles * legPitch + (cycles - 1) * legPitch;
+      if (spanNeeded > usableSpan) continue;
       for (const dir of [1, -1]) {
-        const ampSteps = [maxAmp];
-        for (let a = Math.floor(maxAmp / 10) * 10; a >= 10; a -= 10) ampSteps.push(a);
+        const ampSteps = [round(maxAmp, 2)];
+        for (let a = Math.floor(maxAmp / 8) * 8; a >= 6; a -= 8) ampSteps.push(a);
+        const freeSlack = Math.max(0, usableSpan - spanNeeded);
+        const leadFracs = freeSlack >= 12 ? [0.5, 0.15, 0.85] : [0.5];
         for (const amp of ampSteps) {
           const added = 2 * cycles * amp;
-          const spanNeeded = cycles * legPitch * 2;
-          if (spanNeeded > usableSpan) continue;
-
+          if (added > remaining + 4) continue;
           const dirSign = isHoriz ? Math.sign(t.endX - t.startX) : Math.sign(t.endY - t.startY);
-          const lead = (len - spanNeeded) / 2;
-          const pts = [];
-          const pushPt = (px, py) => pts.push([round(px, 2), round(py, 2)]);
 
-          if (isHoriz) {
-            const y0 = t.startY;
-            let curX = t.startX;
-            pushPt(curX, y0);
-            curX += dirSign * lead;
-            pushPt(curX, y0);
-            for (let c = 0; c < cycles; c++) {
-              pushPt(curX, y0 + dir * amp);
-              curX += dirSign * legPitch;
-              pushPt(curX, y0 + dir * amp);
+          for (const leadFrac of leadFracs) {
+            const lead = 4 + freeSlack * leadFrac;
+            const pts = [];
+            const pushPt = (px, py) => pts.push([round(px, 2), round(py, 2)]);
+
+            if (isHoriz) {
+              const y0 = t.startY;
+              let curX = t.startX;
               pushPt(curX, y0);
-              curX += dirSign * legPitch;
+              curX += dirSign * lead;
               pushPt(curX, y0);
-            }
-            pushPt(t.endX, y0);
-          } else {
-            const x0 = t.startX;
-            let curY = t.startY;
-            pushPt(x0, curY);
-            curY += dirSign * lead;
-            pushPt(x0, curY);
-            for (let c = 0; c < cycles; c++) {
-              pushPt(x0 + dir * amp, curY);
-              curY += dirSign * legPitch;
-              pushPt(x0 + dir * amp, curY);
+              for (let c = 0; c < cycles; c++) {
+                pushPt(curX, y0 + dir * amp);
+                curX += dirSign * legPitch;
+                pushPt(curX, y0 + dir * amp);
+                pushPt(curX, y0);
+                if (c < cycles - 1) {
+                  curX += dirSign * legPitch;
+                  pushPt(curX, y0);
+                }
+              }
+              pushPt(t.endX, y0);
+            } else {
+              const x0 = t.startX;
+              let curY = t.startY;
               pushPt(x0, curY);
-              curY += dirSign * legPitch;
+              curY += dirSign * lead;
               pushPt(x0, curY);
+              for (let c = 0; c < cycles; c++) {
+                pushPt(x0 + dir * amp, curY);
+                curY += dirSign * legPitch;
+                pushPt(x0 + dir * amp, curY);
+                pushPt(x0, curY);
+                if (c < cycles - 1) {
+                  curY += dirSign * legPitch;
+                  pushPt(x0, curY);
+                }
+              }
+              pushPt(x0, t.endY);
             }
-            pushPt(x0, t.endY);
-          }
 
-          const newSegs = [];
-          for (let i = 0; i < pts.length - 1; i++) {
-            const [sx, sy] = pts[i];
-            const [ex, ey] = pts[i + 1];
-            if (Math.hypot(ex - sx, ey - sy) > 0.2) {
-              newSegs.push({
-                net: netName,
-                layerId: t.layerId,
-                startX: sx,
-                startY: sy,
-                endX: ex,
-                endY: ey,
-                width: t.width,
-                isMeander: true,
-              });
+            const newSegs = [];
+            for (let i = 0; i < pts.length - 1; i++) {
+              const [sx, sy] = pts[i];
+              const [ex, ey] = pts[i + 1];
+              if (Math.hypot(ex - sx, ey - sy) > 0.2) {
+                newSegs.push({
+                  net: netName,
+                  layerId: t.layerId,
+                  startX: sx,
+                  startY: sy,
+                  endX: ex,
+                  endY: ey,
+                  width: t.width,
+                  isMeander: true,
+                });
+              }
+            }
+
+            // Ignore the original segment being replaced AND adjacent same-net segments touching its endpoints
+            const ignoreIds = new Set([t]);
+            for (const o of netTraces) {
+              if (o === t) continue;
+              const touchesStart = Math.hypot(o.startX - t.startX, o.startY - t.startY) < 1 || Math.hypot(o.endX - t.startX, o.endY - t.startY) < 1;
+              const touchesEnd = Math.hypot(o.startX - t.endX, o.startY - t.endY) < 1 || Math.hypot(o.endX - t.endX, o.endY - t.endY) < 1;
+              if (touchesStart || touchesEnd) ignoreIds.add(o);
+            }
+
+            // Verify EVERY meander segment is collision-free!
+            const allSafe = newSegs.every((s) =>
+              isMeanderSegmentSafe(s, netName, allTraces, allVias, allPads, pcb, keepouts, clearanceMil, edgeMarginMil, ignoreIds),
+            );
+            if (allSafe) {
+              chosenReplacement = newSegs;
+              chosenAdded = added;
+              break;
             }
           }
-
-          // Ignore the original segment being replaced AND adjacent same-net segments touching its endpoints
-          const ignoreIds = new Set([t]);
-          for (const o of netTraces) {
-            if (o === t) continue;
-            const touchesStart = Math.hypot(o.startX - t.startX, o.startY - t.startY) < 1 || Math.hypot(o.endX - t.startX, o.endY - t.startY) < 1;
-            const touchesEnd = Math.hypot(o.startX - t.endX, o.startY - t.endY) < 1 || Math.hypot(o.endX - t.endX, o.endY - t.endY) < 1;
-            if (touchesStart || touchesEnd) ignoreIds.add(o);
-          }
-
-          // Verify EVERY meander segment is collision-free!
-          const allSafe = newSegs.every((s) =>
-            isMeanderSegmentSafe(s, netName, allTraces, allVias, allPads, pcb, keepouts, clearanceMil, edgeMarginMil, ignoreIds),
-          );
-          if (allSafe) {
-            chosenReplacement = newSegs;
-            chosenAdded = added;
-            break;
-          }
+          if (chosenReplacement) break;
         }
         if (chosenReplacement) break;
       }

@@ -148,6 +148,8 @@ export function runIrregularModularPlacement(pcb, assignments, zonePlan, stackup
     compNetsMap.set(c.id, new Set(c.pads.map((p) => p.net).filter(Boolean)));
   }
 
+  const diffPairs = constraints.differentialPairs || [];
+
   const scoreCandidate = (candState, moduleInfo) => {
     // Incremental connectivity pull toward already-placed connected pads
     let wireCost = 0;
@@ -163,10 +165,29 @@ export function runIrregularModularPlacement(pcb, assignments, zonePlan, stackup
         }
       }
     }
+
+    // Differential-pair polarity alignment penalty: penalize orientations that twist P/N and force a crossing via!
+    let polarityPenalty = 0;
+    for (const dp of diffPairs) {
+      const candP = candState.pads.find((p) => p.net === dp.pos);
+      const candN = candState.pads.find((p) => p.net === dp.neg);
+      if (!candP || !candN) continue;
+      for (const other of placedMap.values()) {
+        if (other.id === candState.id) continue;
+        const oP = other.pads.find((p) => p.net === dp.pos);
+        const oN = other.pads.find((p) => p.net === dp.neg);
+        if (!oP || !oN) continue;
+        const horiz = Math.abs(candState.x - other.x) >= Math.abs(candState.y - other.y);
+        const candOrder = horiz ? candP.y >= candN.y : candP.x >= candN.x;
+        const otherOrder = horiz ? oP.y >= oN.y : oP.x >= oN.x;
+        if (candOrder !== otherOrder) polarityPenalty += 600;
+      }
+    }
+
     // Soft attraction toward assigned functional module zone anchor
     const zone = zonePlan.zones[moduleInfo.module];
     const zoneDist = zone ? Math.hypot(candState.x - zone.anchor.x, candState.y - zone.anchor.y) : 0;
-    return wireCost + zoneDist * 0.35;
+    return wireCost + polarityPenalty + zoneDist * 0.35;
   };
 
   // Stage A: Deterministic Greedy Placement on Irregular Grid

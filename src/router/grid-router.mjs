@@ -77,24 +77,29 @@ export class RoutingGrid {
     this.occ = [new Array(this.cols * this.rows).fill(null), new Array(this.cols * this.rows).fill(null)];
     this.viaOcc = new Array(this.cols * this.rows).fill(null);
 
-    // Pre-mark pad footprints as owned by their respective net
-    this.padClearance = Math.max(stackup.minClearanceMil + 6, 14);
+    // Pre-mark pad footprints as owned by their respective net (10mil clearance avoids false conflict between 60mil SOIC pins)
+    this.padClearance = Math.max(stackup.minClearanceMil + 3, 10);
     this.padOwners = [new Array(this.cols * this.rows).fill(null), new Array(this.cols * this.rows).fill(null)];
     for (const p of pads) {
       const layers = p.layerId === 12 ? [0, 1] : p.layerId === 2 ? [1] : [0];
-      const padHalfW = (p.aabb.maxX - p.aabb.minX) / 2 + this.padClearance;
-      const padHalfH = (p.aabb.maxY - p.aabb.minY) / 2 + this.padClearance;
-      const gx0 = Math.max(0, Math.floor((p.x - padHalfW - this.minX) / this.step));
-      const gx1 = Math.min(this.cols - 1, Math.ceil((p.x + padHalfW - this.minX) / this.step));
-      const gy0 = Math.max(0, Math.floor((p.y - padHalfH - this.minY) / this.step));
-      const gy1 = Math.min(this.rows - 1, Math.ceil((p.y + padHalfH - this.minY) / this.step));
+      const clear = Math.max(stackup.minClearanceMil + 4, 11);
+      const gx0 = Math.max(0, Math.floor((p.aabb.minX - clear - this.minX) / this.step));
+      const gx1 = Math.min(this.cols - 1, Math.ceil((p.aabb.maxX + clear - this.minX) / this.step));
+      const gy0 = Math.max(0, Math.floor((p.aabb.minY - clear - this.minY) / this.step));
+      const gy1 = Math.min(this.rows - 1, Math.ceil((p.aabb.maxY + clear - this.minY) / this.step));
       for (const l of layers) {
         for (let gy = gy0; gy <= gy1; gy++) {
+          const wy = this.toWorldY(gy);
+          if (wy < p.aabb.minY - clear || wy > p.aabb.maxY + clear) continue;
           for (let gx = gx0; gx <= gx1; gx++) {
+            const wx = this.toWorldX(gx);
+            if (wx < p.aabb.minX - clear || wx > p.aabb.maxX + clear) continue;
             const idx = gy * this.cols + gx;
-            // Only overwrite if empty; pad centers always belong to p.net
+            const owner = p.net || '__UNNETTED__';
             if (this.padOwners[l][idx] === null) {
-              this.padOwners[l][idx] = p.net || '__UNNETTED__';
+              this.padOwners[l][idx] = owner;
+            } else if (this.padOwners[l][idx] !== owner) {
+              this.padOwners[l][idx] = '__CONFLICT__';
             }
           }
         }
@@ -128,7 +133,7 @@ export class RoutingGrid {
 
   isViaSafe(gx, gy, netName) {
     if (!this.isCellFree(gx, gy, 0, netName) || !this.isCellFree(gx, gy, 1, netName)) return false;
-    // Ensure via doesn't collide with adjacent foreign copper (1-cell halo around via)
+    // Enforce hole-to-hole spacing against ALL existing vias (even same-net!) + no via-in-pad on SMD pads
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const nx = gx + dx;
@@ -136,7 +141,7 @@ export class RoutingGrid {
         if (nx < 0 || ny < 0 || nx >= this.cols || ny >= this.rows) continue;
         const idx = ny * this.cols + nx;
         const vOwner = this.viaOcc[idx];
-        if (vOwner !== null && vOwner !== netName) return false;
+        if (vOwner !== null) return false;
         // Prevent via-in-pad on SMD pads
         if (dx === 0 && dy === 0) {
           for (const p of this.pads) {
@@ -177,7 +182,7 @@ export class RoutingGrid {
   }
 
   markVia(x, y, netName, viaDiaMil) {
-    const r = viaDiaMil / 2 + this.stackup.minClearanceMil + 4;
+    const r = viaDiaMil / 2 + Math.max(this.stackup.minClearanceMil, 7.0) + 6;
     const gx0 = Math.max(0, Math.floor((x - r - this.minX) / this.step));
     const gx1 = Math.min(this.cols - 1, Math.ceil((x + r - this.minX) / this.step));
     const gy0 = Math.max(0, Math.floor((y - r - this.minY) / this.step));
@@ -282,11 +287,11 @@ export class RoutingGrid {
         }
       }
 
-      // Layer change via
+      // Layer change via (strictly enforce via safety so we never drop a via onto an SMD pad!)
       if (allowLayerChange) {
         const otherL = cur.l === 0 ? 1 : 0;
         const vKey = keyOf(otherL, cur.gx, cur.gy);
-        if (!closed[vKey] && (vKey === goalKey || this.isViaSafe(cur.gx, cur.gy, netName))) {
+        if (!closed[vKey] && this.isViaSafe(cur.gx, cur.gy, netName)) {
           const ng = curG + viaCost;
           if (ng < gScore[vKey]) {
             gScore[vKey] = ng;

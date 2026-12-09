@@ -58,7 +58,7 @@ function isDiagSafe(diag, netName, allTraces, allVias, allPads, pcb, keepouts, c
  */
 export function apply45DegreeMitering(traces, vias, pads, pcb, stackup, constraints = {}) {
   const keepouts = [...pcb.cutoutRings, ...(constraints.keepouts || [])];
-  const clearanceMil = Math.max(stackup.minClearanceMil + 2, 8);
+  const clearanceMil = Math.max(stackup.minClearanceMil + 3, 9.5);
   const edgeMarginMil = Math.max(stackup.minEdgeClearanceMil + 3, 18);
   const work = traces.map((t) => ({ ...t }));
 
@@ -119,10 +119,10 @@ export function apply45DegreeMitering(traces, vias, pads, pcb, stackup, constrai
 
     totalCorners++;
 
-    // Chamfer leg size: up to 18 mil or 30% of shorter adjacent segment (smaller for meander bends)
-    const maxChamfer = t1.isMeander || t2.isMeander ? 6 : 16;
-    const chamfer = round(Math.min(maxChamfer, len1 * 0.3, len2 * 0.3), 2);
-    if (chamfer < 4) continue;
+    // Chamfer leg size: up to 10 mil or 20% of shorter adjacent segment (preserves clean straight runs for meanders)
+    const maxChamfer = t1.isMeander || t2.isMeander ? 5 : 10;
+    const chamfer = round(Math.min(maxChamfer, len1 * 0.2, len2 * 0.2), 2);
+    if (chamfer < 3) continue;
 
     const p1x = round(vx + (dx1 / len1) * chamfer, 2);
     const p1y = round(vy + (dy1 / len1) * chamfer, 2);
