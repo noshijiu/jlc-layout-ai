@@ -1,0 +1,31 @@
+{
+  "name": "jlc-layout-ai",
+  "version": "1.0.0",
+  "description": "Layout 工程师 AI 助手（工具生态赛道）：面向嘉立创EDA (.eprj3) 的异形板框模块化分区布局、高速差分/等长自动布线、电源地铺铜优化、寄生参数基线评测与 MCP 工具链",
+  "type": "module",
+  "bin": {
+    "jlc-layout": "./bin/jlc-layout.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node test/run-all-cases.mjs",
+    "mcp": "node bin/jlc-layout.mjs mcp"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "jlc",
+    "jlcpcb",
+    "lceda",
+    "easyeda",
+    "eprj3",
+    "pcb-layout",
+    "autorouter",
+    "differential-pair",
+    "length-matching",
+    "copper-pour",
+    "mcp"
+  ],
+  "license": "MIT"
+}
