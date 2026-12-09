@@ -1,21 +1,20 @@
 /**
- * Unified End-to-End Routing Pipeline:
- * 1) Differential Pairs (Zdiff-solved width & spacing + tight parallel routing)
- * 2) Equal-Length High-Speed Bus Nets
- * 3) Power & GND Nets (wider low-Rdc traces)
- * 4) General Signal Nets (Prim MST decomposition)
- * 5) Post-Routing Collision-Checked Meander Length-Matching Convergence
+ * Unified High-Speed Routing Pipeline v2:
+ * 1) Coupled Parallel Differential-Pair Routing (stackup-solved Zdiff width & spacing)
+ * 2) Negotiated Rip-Up & Reroute (PathFinder-style priority promotion for dense boards)
+ * 3) Collision-Checked Trombone Meander Length-Matching Convergence
+ * 4) Collision-Safe 45-Degree High-Speed Corner Mitering
  */
 
 import { solveDiffPairGeometry } from '../stackup.mjs';
+import { round } from '../units.mjs';
+import { tryRouteCoupledDiffPair } from './diff-coupled.mjs';
 import { tuneEqualLengthGroups } from './diff-meander.mjs';
 import { RoutingGrid } from './grid-router.mjs';
+import { apply45DegreeMitering } from './miter45.mjs';
 
 const POWER_NET_RE = /^(VCC|VDD|VBUS|VIN|VBAT|3V3|5V|12V|1V8|GND|PGND|AGND)$/i;
 
-/**
- * Compute Prim's Minimum Spanning Tree pairs for a multi-pad net.
- */
 function buildMstEdges(pads) {
   if (pads.length < 2) return [];
   const inTree = new Set([0]);
@@ -42,51 +41,60 @@ function buildMstEdges(pads) {
   return edges;
 }
 
-export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) {
+function computeCoupledRatioPct(dp, traces) {
+  const pairTraces = traces.filter((t) => t.net === dp.pos || t.net === dp.neg);
+  const totalLen = pairTraces.reduce((s, t) => s + Math.hypot(t.endX - t.startX, t.endY - t.startY), 0);
+  if (totalLen < 1) return 0;
+  const coupledLen = pairTraces
+    .filter((t) => t.isDiffCoupled)
+    .reduce((s, t) => s + Math.hypot(t.endX - t.startX, t.endY - t.startY), 0);
+  return round((coupledLen / totalLen) * 100, 1);
+}
+
+function runSingleRoutingAttempt(pcb, placedPads, netPads, diffSolutions, diffNetInfo, eqNetSet, priorityBoostMap, stackup, constraints) {
   const grid = new RoutingGrid(pcb, placedPads, stackup, constraints);
+  const allTraces = [];
+  const allVias = [];
+  const unroutedConnections = [];
+  let totalConnections = 0;
+  let routedConnections = 0;
 
-  // Build net -> pads map from newly placed pads
-  const netPads = new Map();
-  for (const p of placedPads) {
-    if (!p.net) continue;
-    if (!netPads.has(p.net)) netPads.set(p.net, []);
-    netPads.get(p.net).push(p);
+  const coupledCompletedNets = new Set();
+  const coupledStatusByPair = new Map();
+
+  // Phase 1: True Coupled Parallel Differential-Pair Routing
+  for (const dp of diffSolutions) {
+    const pPads = netPads.get(dp.pos) || [];
+    const nPads = netPads.get(dp.neg) || [];
+    if (pPads.length === 2 && nPads.length === 2) {
+      const cRes = tryRouteCoupledDiffPair(dp, pPads, nPads, grid, allTraces, allVias, placedPads, pcb, stackup, constraints);
+      if (cRes.ok) {
+        allTraces.push(...cRes.traces);
+        allVias.push(...cRes.vias);
+        totalConnections += 2;
+        routedConnections += 2;
+        coupledCompletedNets.add(dp.pos);
+        coupledCompletedNets.add(dp.neg);
+        coupledStatusByPair.set(dp.name, { mode: 'COUPLED_PARALLEL', coupled: true });
+      } else {
+        coupledStatusByPair.set(dp.name, { mode: 'INDEPENDENT_ASTAR_FALLBACK', coupled: false, note: cRes.reason });
+      }
+    }
   }
 
-  const diffPairs = constraints.differentialPairs || [];
-  const eqGroups = constraints.equalLengthGroups || [];
-  const diffNetInfo = new Map();
-  const diffSolutions = [];
-
-  for (const dp of diffPairs) {
-    const targetZ = Number(dp.targetZdiffOhm || 90);
-    const geom = solveDiffPairGeometry(targetZ, stackup);
-    diffSolutions.push({ ...dp, targetZdiffOhm: targetZ, ...geom });
-    diffNetInfo.set(dp.pos, { widthMil: Math.max(stackup.minTraceWidthMil, geom.widthMil), pairName: dp.name });
-    diffNetInfo.set(dp.neg, { widthMil: Math.max(stackup.minTraceWidthMil, geom.widthMil), pairName: dp.name });
-  }
-
-  const eqNetSet = new Set();
-  for (const grp of eqGroups) {
-    for (const n of grp.nets || []) eqNetSet.add(n);
-  }
-
-  // Priority ordering: 0 = Diff Pairs, 1 = Equal-Length HS, 2 = Signal, 3 = Power/GND
+  // Phase 2: Priority-ordered 2-layer A* routing with Rip-Up priority boosts
   const routableNets = [...netPads.entries()]
-    .filter(([, pads]) => pads.length >= 2)
+    .filter(([n, pads]) => pads.length >= 2 && !coupledCompletedNets.has(n))
     .sort(([nA, pA], [nB, pB]) => {
+      const boostA = priorityBoostMap.get(nA) || 0;
+      const boostB = priorityBoostMap.get(nB) || 0;
+      if (boostA !== boostB) return boostB - boostA; // Higher rip-up boost routes first!
       const prio = (n) => (diffNetInfo.has(n) ? 0 : eqNetSet.has(n) ? 1 : POWER_NET_RE.test(n) ? 3 : 2);
       const pa = prio(nA);
       const pb = prio(nB);
       if (pa !== pb) return pa - pb;
       return pA.length - pB.length;
     });
-
-  const allTraces = [];
-  const allVias = [];
-  const unroutedConnections = [];
-  let totalConnections = 0;
-  let routedConnections = 0;
 
   const sigWidthMil = Math.max(stackup.minTraceWidthMil, Number(constraints.signalWidthMil || 8));
   const pwrWidthMil = Math.max(stackup.minTraceWidthMil, Number(constraints.powerWidthMil || 12));
@@ -120,7 +128,74 @@ export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) 
     }
   }
 
-  // Build combined list of groups to length-match (Diff Pairs + Explicit Equal-Length Bus Groups)
+  return {
+    totalConnections,
+    routedConnections,
+    unroutedConnections,
+    traces: allTraces,
+    vias: allVias,
+    coupledStatusByPair,
+  };
+}
+
+export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) {
+  const netPads = new Map();
+  for (const p of placedPads) {
+    if (!p.net) continue;
+    if (!netPads.has(p.net)) netPads.set(p.net, []);
+    netPads.get(p.net).push(p);
+  }
+
+  const diffPairs = constraints.differentialPairs || [];
+  const eqGroups = constraints.equalLengthGroups || [];
+  const diffNetInfo = new Map();
+  const diffSolutions = [];
+
+  for (const dp of diffPairs) {
+    const targetZ = Number(dp.targetZdiffOhm || 90);
+    const geom = solveDiffPairGeometry(targetZ, stackup);
+    diffSolutions.push({ ...dp, targetZdiffOhm: targetZ, ...geom });
+    diffNetInfo.set(dp.pos, { widthMil: Math.max(stackup.minTraceWidthMil, geom.widthMil), pairName: dp.name });
+    diffNetInfo.set(dp.neg, { widthMil: Math.max(stackup.minTraceWidthMil, geom.widthMil), pairName: dp.name });
+  }
+
+  const eqNetSet = new Set();
+  for (const grp of eqGroups) for (const n of grp.nets || []) eqNetSet.add(n);
+
+  // Negotiated Rip-Up & Reroute Loop (up to 4 iterations until 100% routed)
+  const maxRipupRounds = Number(constraints.maxRipupRounds || 4);
+  const priorityBoostMap = new Map();
+  let bestAttempt = null;
+  let ripupRoundsUsed = 0;
+
+  for (let roundIdx = 0; roundIdx < maxRipupRounds; roundIdx++) {
+    ripupRoundsUsed = roundIdx;
+    const attempt = runSingleRoutingAttempt(
+      pcb,
+      placedPads,
+      netPads,
+      diffSolutions,
+      diffNetInfo,
+      eqNetSet,
+      priorityBoostMap,
+      stackup,
+      constraints,
+    );
+    if (!bestAttempt || attempt.routedConnections > bestAttempt.routedConnections) {
+      bestAttempt = attempt;
+    }
+    if (attempt.unroutedConnections.length === 0) break;
+
+    // Promote every failed net's routing priority for the next rip-up round
+    for (const fail of attempt.unroutedConnections) {
+      priorityBoostMap.set(fail.net, (priorityBoostMap.get(fail.net) || 0) + 10);
+    }
+  }
+
+  let allTraces = bestAttempt.traces;
+  const allVias = bestAttempt.vias;
+
+  // Phase 3: Collision-Checked Trombone Meander Length Matching
   const tuningGroups = [
     ...diffPairs.map((dp) => ({
       name: dp.name || `${dp.pos}/${dp.neg}`,
@@ -140,12 +215,35 @@ export function runHighSpeedRouting(pcb, placedPads, stackup, constraints = {}) 
 
   const lengthMatchingResults = tuneEqualLengthGroups(tuningGroups, allTraces, allVias, placedPads, pcb, stackup, constraints);
 
+  // Phase 4: Collision-Safe 45-Degree High-Speed Corner Mitering
+  const enableMiter = constraints.enable45Miter !== false;
+  let miterStats = { totalCorners: 0, miteredCorners: 0, miterRatePct: 0 };
+  if (enableMiter) {
+    const mitered = apply45DegreeMitering(allTraces, allVias, placedPads, pcb, stackup, constraints);
+    allTraces = mitered.traces;
+    miterStats = mitered.stats;
+  }
+
+  // Enrich differential pair solutions with actual coupled parallelism ratio
+  const enrichedDiffSolutions = diffSolutions.map((dp) => {
+    const st = bestAttempt.coupledStatusByPair.get(dp.name) || { mode: 'INDEPENDENT_ASTAR', coupled: false };
+    return {
+      ...dp,
+      routingMode: st.mode,
+      coupledParallel: st.coupled,
+      coupledRatioPct: computeCoupledRatioPct(dp, allTraces),
+    };
+  });
+
   return {
-    totalConnections,
-    routedConnections,
-    routabilityPct: totalConnections > 0 ? Math.round((routedConnections / totalConnections) * 1000) / 10 : 100,
-    unroutedConnections,
-    diffSolutions,
+    totalConnections: bestAttempt.totalConnections,
+    routedConnections: bestAttempt.routedConnections,
+    routabilityPct:
+      bestAttempt.totalConnections > 0 ? round((bestAttempt.routedConnections / bestAttempt.totalConnections) * 100, 1) : 100,
+    unroutedConnections: bestAttempt.unroutedConnections,
+    ripupRoundsUsed,
+    miterStats,
+    diffSolutions: enrichedDiffSolutions,
     lengthMatchingResults,
     traces: allTraces,
     vias: allVias,
