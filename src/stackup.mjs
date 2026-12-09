@@ -151,17 +151,18 @@ export function solveDiffPairGeometry(targetZdiffOhm, stackup) {
       if (zDiffOhm > targetZdiffOhm) lo = mid;
       else hi = mid;
     }
-    const wMm = (lo + hi) / 2;
-    const phys = computeDiffImpedance(wMm, sMm, stackup);
+    const wMm = round((lo + hi) / 2, 3);
+    const sRounded = round(sMm, 3);
+    const phys = computeDiffImpedance(wMm, sRounded, stackup);
     const err = Math.abs(phys.zDiffOhm - targetZdiffOhm);
     if (!best || err < best.err) {
       best = {
         err,
-        widthMm: round(wMm, 3),
-        spacingMm: round(sMm, 3),
+        widthMm: wMm,
+        spacingMm: sRounded,
         widthMil: round(mmToMil(wMm), 2),
-        spacingMil: round(mmToMil(sMm), 2),
-        pitchMil: round(mmToMil(wMm + sMm), 2),
+        spacingMil: round(mmToMil(sRounded), 2),
+        pitchMil: round(mmToMil(wMm + sRounded), 2),
         achievedZdiffOhm: phys.zDiffOhm,
         delayPsPerMm: phys.delayPsPerMm,
       };

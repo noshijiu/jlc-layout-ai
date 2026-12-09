@@ -1,0 +1,38 @@
+{
+  "stackup": "jlc-4l-7628",
+  "lockedComponents": [
+    "USB1"
+  ],
+  "minComponentSpacingMil": 110,
+  "placementGridMil": 40,
+  "routingGridMil": 25,
+  "signalWidthMil": 8,
+  "powerWidthMil": 12,
+  "pourNet": "GND",
+  "pourLayers": [
+    2
+  ],
+  "enableStitchingVias": true,
+  "stitchingPitchMil": 380,
+  "maxStitchingVias": 8,
+  "differentialPairs": [
+    {
+      "name": "USB_HS",
+      "pos": "USB_DP",
+      "neg": "USB_DN",
+      "targetZdiffOhm": 90,
+      "maxSkewMm": 1.5
+    }
+  ],
+  "equalLengthGroups": [
+    {
+      "name": "SPI_BUS",
+      "nets": [
+        "SPI_CLK",
+        "SPI_MOSI",
+        "SPI_MISO"
+      ],
+      "maxSkewMm": 1.5
+    }
+  ]
+}

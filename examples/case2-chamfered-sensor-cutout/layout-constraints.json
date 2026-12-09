@@ -1,0 +1,28 @@
+{
+  "stackup": "jlc-4l-3313",
+  "lockedComponents": [
+    "J1"
+  ],
+  "minComponentSpacingMil": 110,
+  "placementGridMil": 40,
+  "routingGridMil": 25,
+  "signalWidthMil": 8,
+  "powerWidthMil": 12,
+  "pourNet": "GND",
+  "pourLayers": [
+    2
+  ],
+  "enableStitchingVias": true,
+  "stitchingPitchMil": 380,
+  "maxStitchingVias": 8,
+  "differentialPairs": [
+    {
+      "name": "SENS_DIFF",
+      "pos": "SENS_P",
+      "neg": "SENS_N",
+      "targetZdiffOhm": 100,
+      "maxSkewMm": 1.5
+    }
+  ],
+  "equalLengthGroups": []
+}

@@ -1,0 +1,62 @@
+{
+  "name": "case3-infeasible-constraints",
+  "owner_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "creator_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "created_at": "2026-12-10 03:00:00",
+  "updated_at": "2026-12-10 03:00:00",
+  "modifier_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "content": "极限不可行约束案例：超大内部挖孔导致无合法可行域，验证引擎精准诊断并安全中止（零非法越界写入）",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "sheet00000000001",
+  "branch_uuid": "",
+  "pcb_count": 1,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "board00000000001": {
+        "uuid": "board00000000001",
+        "title": "Board1",
+        "zIndex": 10
+      }
+    },
+    "schematics": {
+      "sch0000000000001": {
+        "uuid": "sch0000000000001",
+        "name": "Schematic1",
+        "board": "board00000000001",
+        "source": "",
+        "version": "1796836000000",
+        "updateTime": 1796836000000
+      }
+    },
+    "sheets": {
+      "sheet00000000001": {
+        "uuid": "sheet00000000001",
+        "title": "P1",
+        "schematic_uuid": "sch0000000000001",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796836000000",
+        "updateTime": 1796836000000
+      }
+    },
+    "pcbs": {
+      "pcb0000000000001": {
+        "uuid": "pcb0000000000001",
+        "title": "PCB1",
+        "board": "board00000000001",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1796836000000",
+        "updateTime": 1796836000000
+      }
+    },
+    "panels": {}
+  }
+}

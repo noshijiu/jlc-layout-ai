@@ -83,12 +83,21 @@ export function runIrregularModularPlacement(pcb, assignments, zonePlan, stackup
   }
   const beforeHpwl = computeTotalHpwl(initialMap, pcb, netWeights);
 
-  // Pre-generate candidate grid points inside irregular outer outline & outside cutouts
+  // Pre-generate feasible candidate grid points (coarse 80mil for global search, refined at gridStep later)
   const bb = pcb.boardBbox;
+  const coarseStep = Math.max(gridStep * 2, 80);
   const candidateGrid = [];
-  for (let x = Math.ceil((bb.minX + edgeMargin) / gridStep) * gridStep; x <= bb.maxX - edgeMargin; x += gridStep) {
-    for (let y = Math.ceil((bb.minY + edgeMargin) / gridStep) * gridStep; y <= bb.maxY - edgeMargin; y += gridStep) {
+  for (let x = Math.ceil((bb.minX + edgeMargin) / coarseStep) * coarseStep; x <= bb.maxX - edgeMargin; x += coarseStep) {
+    for (let y = Math.ceil((bb.minY + edgeMargin) / coarseStep) * coarseStep; y <= bb.maxY - edgeMargin; y += coarseStep) {
       candidateGrid.push([x, y]);
+    }
+  }
+  if (candidateGrid.length < 40) {
+    candidateGrid.length = 0;
+    for (let x = Math.ceil((bb.minX + edgeMargin) / gridStep) * gridStep; x <= bb.maxX - edgeMargin; x += gridStep) {
+      for (let y = Math.ceil((bb.minY + edgeMargin) / gridStep) * gridStep; y <= bb.maxY - edgeMargin; y += gridStep) {
+        candidateGrid.push([x, y]);
+      }
     }
   }
 

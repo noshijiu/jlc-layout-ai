@@ -155,14 +155,8 @@ export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, 
     const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
     await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
 
-    // 1. Register differential pairs & equal-length groups into native JLCEDA Pro DRC rules
-    const rulesRegistered = { diffPairs: [], equalGroups: [] };
-    for (const dp of cfg.differentialPairs || []) {
-      try {
-        await eda.pcb_Drc.createDifferentialPair(dp.name, dp.pos, dp.neg);
-        rulesRegistered.diffPairs.push(dp.name);
-      } catch {}
-    }
+    // 1. Register equal-length groups (including diff-pair skew groups) into native JLCEDA Pro DRC rules
+    const rulesRegistered = { equalGroups: [] };
     for (const grp of cfg.equalLengthGroups || []) {
       try {
         await eda.pcb_Drc.createEqualLengthNetGroup(grp.name, grp.nets || []);

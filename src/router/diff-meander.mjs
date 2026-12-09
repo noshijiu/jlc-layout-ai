@@ -71,13 +71,13 @@ function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb,
   const clearanceMil = Math.max(stackup.minClearanceMil + 3, 9);
   const edgeMarginMil = Math.max(stackup.minEdgeClearanceMil + 4, 18);
 
-  // Sort segments by length descending to pick the cleanest straight run
+  // Sort segments by length descending to pick the cleanest straight runs
   const candidates = netTraces
     .map((t) => ({ t, len: Math.hypot(t.endX - t.startX, t.endY - t.startY) }))
     .filter(({ t, len }) => {
       const isHoriz = Math.abs(t.startY - t.endY) < 0.5;
       const isVert = Math.abs(t.startX - t.endX) < 0.5;
-      return (isHoriz || isVert) && len >= 90;
+      return (isHoriz || isVert) && len >= 50;
     })
     .sort((a, b) => b.len - a.len);
 
@@ -88,12 +88,12 @@ function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb,
     if (remaining <= 4) break;
     const isHoriz = Math.abs(t.startY - t.endY) < 0.5;
     const w = t.width;
-    // Spacing between meander legs >= 3 * width (or >= 24 mil) to avoid self-coupling & DRC
-    const legPitch = Math.max(24, Math.ceil((w * 3.2) / 5) * 5);
-    const usableSpan = len - 40; // Keep 20 mil straight lead-in/out on both ends
-    if (usableSpan < legPitch) continue;
+    // Spacing between meander legs >= 2.5 * width (or >= 20 mil) to avoid self-coupling & DRC
+    const legPitch = Math.max(20, Math.ceil((w * 2.5) / 5) * 5);
+    const usableSpan = len - 24; // Keep 12 mil straight lead-in/out on both ends
+    if (usableSpan < legPitch * 2) continue;
 
-    const maxCycles = Math.max(1, Math.min(8, Math.floor(usableSpan / (legPitch * 2))));
+    const maxCycles = Math.max(1, Math.min(12, Math.floor(usableSpan / (legPitch * 2))));
     // Try both perpendicular directions (+1 and -1) and cycle counts
     let chosenReplacement = null;
     let chosenAdded = 0;
@@ -101,9 +101,11 @@ function insertMeanderOnNet(netName, deltaMil, allTraces, allVias, allPads, pcb,
     for (let cycles = maxCycles; cycles >= 1 && !chosenReplacement; cycles--) {
       // Each U-cycle adds 2 * amp extra length
       const idealAmp = remaining / (2 * cycles);
-      const maxAmp = Math.min(180, idealAmp);
+      const maxAmp = Math.min(260, Math.max(12, idealAmp));
       for (const dir of [1, -1]) {
-        for (let amp = maxAmp; amp >= 15; amp -= 10) {
+        const ampSteps = [maxAmp];
+        for (let a = Math.floor(maxAmp / 10) * 10; a >= 10; a -= 10) ampSteps.push(a);
+        for (const amp of ampSteps) {
           const added = 2 * cycles * amp;
           const spanNeeded = cycles * legPitch * 2;
           if (spanNeeded > usableSpan) continue;

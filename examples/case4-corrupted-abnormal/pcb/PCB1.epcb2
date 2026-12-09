@@ -1,0 +1,3 @@
+{"type":"DOCHEAD","ticket":1}||{"docType":"PCB","uuid":"bad001","editVersion":"4.1.126"}|
+CORRUPTED LINE WITHOUT DELIMITER
+{"type":"COMPONENT","ticket":2,"id":"c1"}||{"x":100,"y":BROKEN_JSON|
