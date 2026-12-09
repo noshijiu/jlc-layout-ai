@@ -27,5 +27,14 @@
     "copper-pour",
     "mcp"
   ],
+  "author": "noshijiu",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/noshijiu/jlc-layout-ai.git"
+  },
+  "homepage": "https://github.com/noshijiu/jlc-layout-ai#readme",
+  "bugs": {
+    "url": "https://github.com/noshijiu/jlc-layout-ai/issues"
+  },
   "license": "MIT"
 }

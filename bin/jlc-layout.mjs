@@ -5,9 +5,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectEdaCli, validateFormatFile } from '../src/eda/cli-bridge.mjs';
+import { detectEdaCli, exportManufacturingFiles, validateFormatFile } from '../src/eda/cli-bridge.mjs';
+import { buildLayoutPcbModel } from '../src/eprj3/model.mjs';
+import { loadProject } from '../src/eprj3/parser.mjs';
 import { startMcpStdioServer } from '../src/mcp/server.mjs';
 import { runLayoutPipeline } from '../src/orchestrator.mjs';
+import { inferConstraintsFromPcb } from '../src/planner/auto-constraints.mjs';
 import { renderLayoutHtml } from '../src/report/html.mjs';
 import { renderLayoutMarkdown } from '../src/report/markdown.mjs';
 import { listStackups } from '../src/stackup.mjs';
@@ -51,8 +54,10 @@ function printHelp() {
 命令:
   doctor                          检测本机嘉立创EDA专业版 CLI (lceda-pro) 环境
   stackups                        列出内置嘉立创 2层/4层真实阻抗叠层与工艺下限
+  init-constraints <eprj3>        自动识别任意 .eprj3 工程中的差分对、高速总线与边缘器件并生成 layout-constraints.json
   plan <eprj3> [options]          演练模式 (Dry-Run)：计算异形分区布局、差分/等长布线与基线评测，不改盘
   run <eprj3> [options]           端到端执行布局、布线、等长绕线、异形铺铜并写回 .epcb2
+  export <eprj3> [--out <dir>]    联动无头 lceda-pro 一键导出投产文件 (Gerber.zip + BOM.csv + PickAndPlace.csv)
   validate <file>                 调用 lceda-pro format validate 校验 .epcb2/.esch2
   mcp                             启动标准 MCP (JSON-RPC 2.0 stdio) 服务供 AI Agent 调用
 
@@ -98,6 +103,45 @@ function main() {
     const res = validateFormatFile(target);
     console.log(JSON.stringify(res, null, 2));
     process.exit(res.ok ? 0 : 1);
+  }
+  if (command === 'init-constraints') {
+    if (!target) {
+      console.error('❌ 请提供 .eprj3 工程目录或 .epcb2 文件路径');
+      process.exit(1);
+    }
+    const proj = loadProject(target);
+    if (proj.parseErrors.length > 0 || proj.pcbs.length === 0) {
+      console.error('❌ 无法解析目标工程 PCB');
+      process.exit(1);
+    }
+    const pcb = buildLayoutPcbModel(proj.pcbs[0]);
+    const inferred = inferConstraintsFromPcb(pcb);
+    const outPath = flags.out || path.join(proj.projectDir, 'layout-constraints.json');
+    if (flags.json) {
+      console.log(JSON.stringify(inferred, null, 2));
+    } else {
+      const saved = writeOut(outPath, JSON.stringify(inferred, null, 2));
+      console.log(`✅ 已自动识别约束并生成: ${saved}`);
+      console.log(`   推荐叠层=${inferred.stackup} | 差分对=${inferred.differentialPairs.length} | 等长总线=${inferred.equalLengthGroups.length} | 锁定边缘器件=${inferred.lockedComponents.join(', ') || '无'}`);
+    }
+    return;
+  }
+  if (command === 'export') {
+    if (!target) {
+      console.error('❌ 请提供 .eprj3 工程目录路径');
+      process.exit(1);
+    }
+    const outDir = flags.out || path.join('reports', 'mfg', path.basename(path.resolve(target)));
+    const exp = exportManufacturingFiles(target, outDir);
+    if (flags.json) {
+      console.log(JSON.stringify(exp, null, 2));
+    } else if (exp.ok) {
+      console.log(`✅ 已通过 JLCEDA Pro v${exp.editorVersion} 导出 ${exp.exported.length} 份投产制造文件至: ${exp.outDir}`);
+      for (const f of exp.exported) console.log(`   - [${f.kind.toUpperCase()}] ${f.fileName} (${(f.bytes / 1024).toFixed(1)} KB)`);
+    } else {
+      console.error(`❌ 导出失败: ${exp.error || exp.reason}`);
+    }
+    process.exit(exp.ok ? 0 : 1);
   }
   if (command !== 'plan' && command !== 'run') {
     console.error(`❌ 未知命令 "${command}"`);

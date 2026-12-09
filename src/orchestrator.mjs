@@ -11,6 +11,7 @@ import { loadProject } from './eprj3/parser.mjs';
 import { commitBackup, rollbackBackup, writeLayoutResultToEpcb2 } from './eprj3/writer.mjs';
 import { computeBenchmarkComparison } from './metrics/benchmark.mjs';
 import { runIrregularModularPlacement } from './placer/irregular-placer.mjs';
+import { inferConstraintsFromPcb } from './planner/auto-constraints.mjs';
 import { allocateIrregularZones, classifyComponents } from './planner/partition.mjs';
 import { generateCopperPoursAndStitching } from './pour/copper-pour.mjs';
 import { runHighSpeedRouting } from './router/pipeline.mjs';
@@ -38,7 +39,8 @@ export function runLayoutPipeline(targetPath, options = {}) {
     return { ok: false, stage: 'model', error: '.epcb2 中缺少 PCB 文档段' };
   }
 
-  const constraints = { ...(project.constraints || {}), ...(constraintsOverride || {}) };
+  const inferredConstraints = project.constraints ? {} : inferConstraintsFromPcb(pcbBefore);
+  const constraints = { ...inferredConstraints, ...(project.constraints || {}), ...(constraintsOverride || {}) };
   const resolvedStackupId = stackupId || constraints.stackup || 'jlc-4l-7628';
   const stackup = getStackup(resolvedStackupId);
 

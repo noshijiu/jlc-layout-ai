@@ -5,9 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { detectEdaCli } from '../src/eda/cli-bridge.mjs';
+import { detectEdaCli, exportManufacturingFiles } from '../src/eda/cli-bridge.mjs';
+import { buildLayoutPcbModel } from '../src/eprj3/model.mjs';
+import { loadProject } from '../src/eprj3/parser.mjs';
 import { handleJsonRpcMessage } from '../src/mcp/server.mjs';
 import { runLayoutPipeline } from '../src/orchestrator.mjs';
+import { inferConstraintsFromPcb } from '../src/planner/auto-constraints.mjs';
 import { renderLayoutHtml } from '../src/report/html.mjs';
 import { renderLayoutMarkdown } from '../src/report/markdown.mjs';
 
@@ -159,11 +162,35 @@ test('Case 5 (10-component 5-module stepped industrial board + 2 cutouts): coupl
   }
 });
 
-test('MCP JSON-RPC 2.0 server lists all 5 tools and runs dry-run layout benchmark cleanly', () => {
+test('Auto-constraint discovery & headless Gerber/BOM/PickAndPlace manufacturing export work end-to-end', () => {
+  const proj = loadProject(path.join(ROOT, 'examples/case1-lshape-mcu-usb'));
+  const pcb = buildLayoutPcbModel(proj.pcbs[0]);
+  const inferred = inferConstraintsFromPcb(pcb);
+  assert.equal(inferred.stackup, 'jlc-4l-7628');
+  assert.ok(inferred.lockedComponents.includes('USB1'));
+  assert.ok(inferred.differentialPairs.some((d) => d.pos === 'USB_DP' && d.neg === 'USB_DN' && d.targetZdiffOhm === 90));
+  assert.ok(inferred.equalLengthGroups.some((g) => g.name === 'SPI_BUS' && g.nets.length === 3));
+
+  if (CLI.found) {
+    const tmpDir = copyCase('examples/case1-lshape-mcu-usb');
+    const mfgDir = path.join(tmpDir, 'mfg-out');
+    try {
+      const exp = exportManufacturingFiles(tmpDir, mfgDir, CLI);
+      assert.equal(exp.ok, true, `mfg export failed: ${JSON.stringify(exp)}`);
+      const kinds = new Set(exp.exported.map((f) => f.kind));
+      assert.ok(kinds.has('gerber') && kinds.has('bom') && kinds.has('pnp'), `missing export kinds: ${JSON.stringify(exp.exported)}`);
+      assert.ok(exp.exported.every((f) => f.bytes > 100));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('MCP JSON-RPC 2.0 server lists all 6 tools and runs dry-run layout benchmark cleanly', () => {
   const init = handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   assert.equal(init.result.serverInfo.name, 'jlc-layout-ai');
   const list = handleJsonRpcMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.equal(list.result.tools.length, 5);
+  assert.equal(list.result.tools.length, 6);
 
   const call = handleJsonRpcMessage({
     jsonrpc: '2.0',

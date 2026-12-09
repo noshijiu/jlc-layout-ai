@@ -50,6 +50,13 @@ function runRawCli(executable, args, timeoutMs = 45000) {
 }
 
 export function detectEdaCli() {
+  if (process.env.JLC_LAYOUT_OFFLINE === '1') {
+    return {
+      found: false,
+      executable: null,
+      hint: '当前处于离线模式 (JLC_LAYOUT_OFFLINE=1)，跳过本机嘉立创EDA CLI 调用。',
+    };
+  }
   const candidates = [];
   if (process.env.LCEDA_PRO_BIN) candidates.push(process.env.LCEDA_PRO_BIN);
   if (process.env.EASYEDA_PRO_BIN) candidates.push(process.env.EASYEDA_PRO_BIN);
@@ -235,4 +242,124 @@ export function runLiveEdaRebuildAndVerify(projectTargetPath, constraints = {}, 
   if (first.ok || first.skipped) return first;
   // Automatic single retry against transient Electron headless renderer startup timeouts
   return runLiveEdaRebuildAndVerifyOnce(projectTargetPath, constraints, cli);
+}
+
+/**
+ * Headless Manufacturing Export via JLCEDA Pro (`PCB_ManufactureData`):
+ * Exports real Gerber ZIP, BOM CSV, and Pick-and-Place (CPL) CSV directly from an .eprj3 project
+ * into `outDir`, converting Browser `File` blobs cleanly via FileReader Base64 and always closing the session.
+ */
+export function exportManufacturingFiles(projectTargetPath, outDir, cli = null) {
+  const eda = cli || detectEdaCli();
+  if (!eda.found) return { skipped: true, ok: false, reason: eda.hint };
+
+  let manifestPath = path.resolve(projectTargetPath);
+  if (fs.statSync(manifestPath).isDirectory()) {
+    const mf = fs.readdirSync(manifestPath).find((f) => f.toLowerCase().endsWith('.eprj3'));
+    if (!mf) return { skipped: true, ok: false, reason: '目录内未找到 .eprj3 文件' };
+    manifestPath = path.join(manifestPath, mf);
+  }
+  const projBase = path.basename(manifestPath, '.eprj3');
+  const absOut = path.resolve(outDir);
+  fs.mkdirSync(absOut, { recursive: true });
+
+  const openRes = runRawCli(eda.executable, ['open', '--path', toForwardSlash(manifestPath), '--headless', 'true'], 60000);
+  if (!openRes.json?.ok || !openRes.json?.value?.sessionId) {
+    return { skipped: false, ok: false, stage: 'open', error: openRes.json?.error?.message || openRes.stderr || '无头打开失败' };
+  }
+
+  const sessionId = openRes.json.value.sessionId;
+  const tmpScript = path.join(os.tmpdir(), `jlc-layout-export-${Date.now()}-${Math.random().toString(16).slice(2)}.js`);
+
+  const invokeCode = `
+    const cfg = (__CLI__ && __CLI__.args) || {};
+    const toB64 = (blob) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+      reader.onerror = () => reject(new Error('FileReader failed'));
+      reader.readAsDataURL(blob);
+    });
+
+    let projectInfo = null;
+    for (let i = 0; i < 60; i++) {
+      const st = await eda.dmt_Project.getReadyState();
+      projectInfo = await eda.dmt_Project.getCurrentProjectInfo();
+      if (projectInfo && st === 'ready') break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (!projectInfo) throw new Error('等待工程加载超时');
+    await eda.dmt_Project.waitForReady(projectInfo.uuid, 30000);
+
+    let pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+    for (let k = 0; k < 15 && (!Array.isArray(pcbs) || pcbs.length === 0); k++) {
+      await new Promise((r) => setTimeout(r, 300));
+      pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+    }
+    if (!pcbs || pcbs.length === 0) throw new Error('工程内未找到 PCB 文档');
+
+    const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+    await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+
+    const out = { editorVersion: eda.sys_Environment.getEditorCurrentVersion(), files: {} };
+    try {
+      const gerber = await eda.pcb_ManufactureData.getGerberFile(cfg.baseName + '_Gerber');
+      if (gerber) out.files.gerber = { name: gerber.name || (cfg.baseName + '_Gerber.zip'), base64: await toB64(gerber) };
+    } catch (e) { out.files.gerberError = String(e?.message || e); }
+
+    try {
+      const bom = await eda.pcb_ManufactureData.getBomFile(cfg.baseName + '_BOM', 'csv');
+      if (bom) out.files.bom = { name: bom.name || (cfg.baseName + '_BOM.csv'), base64: await toB64(bom) };
+    } catch (e) { out.files.bomError = String(e?.message || e); }
+
+    try {
+      const pnp = await eda.pcb_ManufactureData.getPickAndPlaceFile(cfg.baseName + '_PickAndPlace.csv', 'csv', 'mm');
+      if (pnp) out.files.pnp = { name: pnp.name || (cfg.baseName + '_PickAndPlace.csv'), base64: await toB64(pnp) };
+    } catch (e) { out.files.pnpError = String(e?.message || e); }
+
+    return out;
+  `;
+
+  try {
+    fs.writeFileSync(tmpScript, invokeCode, 'utf8');
+    const invRes = runRawCli(
+      eda.executable,
+      ['invoke', '--session', sessionId, '--args', JSON.stringify({ baseName: projBase }), '--code-file', toForwardSlash(tmpScript), '--timeout', '90000'],
+      100000,
+    );
+    if (!invRes.json?.ok) {
+      return { skipped: false, ok: false, stage: 'invoke', error: invRes.json?.error?.message || invRes.stderr || '导出制造文件失败' };
+    }
+
+    const exported = [];
+    const filesObj = invRes.json.value?.files || {};
+    for (const [kind, fallbackExt] of [
+      ['gerber', `${projBase}_Gerber.zip`],
+      ['bom', `${projBase}_BOM.csv`],
+      ['pnp', `${projBase}_PickAndPlace.csv`],
+    ]) {
+      const item = filesObj[kind];
+      if (item && item.base64) {
+        const fname = item.name && /\.[a-z0-9]+$/i.test(item.name) ? item.name : fallbackExt;
+        const target = path.join(absOut, fname);
+        const buf = Buffer.from(item.base64, 'base64');
+        fs.writeFileSync(target, buf);
+        exported.push({ kind, fileName: fname, path: target, bytes: buf.length });
+      }
+    }
+
+    return {
+      skipped: false,
+      ok: exported.length > 0,
+      editorVersion: invRes.json.value?.editorVersion || eda.version,
+      outDir: absOut,
+      exported,
+    };
+  } finally {
+    if (fs.existsSync(tmpScript)) {
+      try {
+        fs.unlinkSync(tmpScript);
+      } catch {}
+    }
+    runRawCli(eda.executable, ['session', 'close', '--session', sessionId, '--destroy'], 15000);
+  }
 }

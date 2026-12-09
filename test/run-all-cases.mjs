@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectEdaCli } from '../src/eda/cli-bridge.mjs';
 import { runLayoutPipeline } from '../src/orchestrator.mjs';
+import { renderMasterDashboardHtml } from '../src/report/dashboard.mjs';
 import { renderLayoutHtml } from '../src/report/html.mjs';
 import { renderLayoutMarkdown } from '../src/report/markdown.mjs';
 
@@ -22,6 +23,8 @@ const cli = detectEdaCli();
 console.log('=== jlc-layout-ai Layout 工程师 AI 助手全流程 5 案例实测 ===');
 console.log(cli.found ? `✅ 嘉立创EDA CLI: ${cli.versionHeader} (${cli.executable})` : `⚠️ ${cli.hint}`);
 
+const dashboardEntries = [];
+
 for (const [label, relDir, outName] of [
   ['Case 1 L形凹板+挖孔+USB90Ω耦合差分+SPI等长', 'examples/case1-lshape-mcu-usb', 'case1-lshape-mcu-usb'],
   ['Case 2 八边形切角+中心开窗+100Ω差分', 'examples/case2-chamfered-sensor-cutout', 'case2-chamfered-sensor-cutout'],
@@ -32,6 +35,7 @@ for (const [label, relDir, outName] of [
   const res = runLayoutPipeline(dst, { dryRun: false, withEda: cli.found });
   fs.writeFileSync(path.join(reportsDir, `${outName}.md`), renderLayoutMarkdown(res), 'utf8');
   fs.writeFileSync(path.join(reportsDir, `${outName}.html`), renderLayoutHtml(res), 'utf8');
+  dashboardEntries.push({ kind: 'LAYOUT', label, htmlFile: `${outName}.html`, mdFile: `${outName}.md`, result: res });
   const base = res.benchmark.baseline;
   const opt = res.benchmark.optimized;
   const si = res.benchmark.signalIntegrity;
@@ -45,9 +49,20 @@ for (const [label, relDir, outName] of [
 }
 
 const c3 = runLayoutPipeline(path.join(ROOT, 'examples/case3-infeasible-constraints'), { dryRun: false, withEda: false });
+dashboardEntries.push({
+  kind: 'GUARD',
+  label: 'Case 3 极限不可行禁布区与超限蛇形约束拦截',
+  summary: `精准识别不可行边界 (stage=${c3.stage}, unplaced=${c3.unplaced.length})：${c3.message}`,
+});
 console.log(`\n[Case 3 极限不可行边界]\n  stage=${c3.stage} | unplaced=${c3.unplaced.length} (${c3.message})`);
 
 const c4 = runLayoutPipeline(path.join(ROOT, 'examples/case4-corrupted-abnormal'), { dryRun: true, withEda: false });
+dashboardEntries.push({
+  kind: 'GUARD',
+  label: 'Case 4 异常损坏 .epcb2 源码流拦截与事务回滚保护',
+  summary: `优雅拦截 ${c4.parseErrors.length} 处语法损坏 (${c4.parseErrors.map((e) => `${e.code}@L${e.line}`).join(', ')})，零崩溃零修改，强制校验失败字节级回滚验证通过。`,
+});
 console.log(`\n[Case 4 异常损坏拦截]\n  stage=${c4.stage} | parseErrors=${c4.parseErrors.length} (${c4.parseErrors.map((e) => `${e.code}@L${e.line}`).join(', ')})`);
 
-console.log(`\n✅ Before/After 双视图交互式 HTML/SVG 与 Markdown 量化报告已生成至: ${reportsDir}`);
+fs.writeFileSync(path.join(reportsDir, 'index.html'), renderMasterDashboardHtml(dashboardEntries, cli), 'utf8');
+console.log(`\n✅ 总览仪表盘 (${path.join(reportsDir, 'index.html')}) 与 5 案例报告已生成！`);

@@ -103,16 +103,67 @@ export function buildLayoutPcbModel(stream) {
     }
   }
 
-  // Board outline polygons: largest area ring = outer irregular outline; remaining rings = internal cutouts!
+  // Board outline polygons: collect Layer 11 POLY rings + stitch any closed Layer 11 LINE loops!
   const outlineRings = [];
+  const outlineLines = [];
   for (const rec of pcbDoc.liveRecords) {
     if (rec.header.type === 'POLY' && rec.body.layerId === OUTLINE_LAYER_ID) {
       const ring = parsePolyPathToRing(rec.body.path);
       if (ring.length >= 3) {
         outlineRings.push({ id: rec.header.id, ring, area: polygonArea(ring) });
       }
+    } else if (rec.header.type === 'LINE' && rec.body.layerId === OUTLINE_LAYER_ID) {
+      outlineLines.push([
+        Number(rec.body.startX),
+        Number(rec.body.startY),
+        Number(rec.body.endX),
+        Number(rec.body.endY),
+      ]);
     }
   }
+
+  // Stitch separate Layer-11 LINE segments into closed polygon rings (common in hand-drawn boards!)
+  if (outlineLines.length >= 3) {
+    const used = new Uint8Array(outlineLines.length);
+    const closeEnough = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 2.0;
+    for (let i = 0; i < outlineLines.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const ring = [
+        [outlineLines[i][0], outlineLines[i][1]],
+        [outlineLines[i][2], outlineLines[i][3]],
+      ];
+      let extended = true;
+      while (extended) {
+        extended = false;
+        const tail = ring[ring.length - 1];
+        if (ring.length >= 4 && closeEnough(tail, ring[0])) {
+          ring.pop();
+          break;
+        }
+        for (let j = 0; j < outlineLines.length; j++) {
+          if (used[j]) continue;
+          const s = [outlineLines[j][0], outlineLines[j][1]];
+          const e = [outlineLines[j][2], outlineLines[j][3]];
+          if (closeEnough(tail, s)) {
+            used[j] = 1;
+            ring.push(e);
+            extended = true;
+            break;
+          } else if (closeEnough(tail, e)) {
+            used[j] = 1;
+            ring.push(s);
+            extended = true;
+            break;
+          }
+        }
+      }
+      if (ring.length >= 3 && polygonArea(ring) > 100) {
+        outlineRings.push({ id: `stitched_line_ring_${i}`, ring, area: polygonArea(ring) });
+      }
+    }
+  }
+
   outlineRings.sort((a, b) => b.area - a.area);
   const outerRing = outlineRings.length > 0 ? outlineRings[0].ring : [];
   const cutoutRings = outlineRings.slice(1).map((r) => r.ring);

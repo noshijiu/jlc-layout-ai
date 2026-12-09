@@ -5,7 +5,7 @@
  */
 
 import readline from 'node:readline';
-import { detectEdaCli, validateFormatFile } from '../eda/cli-bridge.mjs';
+import { detectEdaCli, exportManufacturingFiles, validateFormatFile } from '../eda/cli-bridge.mjs';
 import { runLayoutPipeline } from '../orchestrator.mjs';
 import { listStackups } from '../stackup.mjs';
 
@@ -56,6 +56,18 @@ export const MCP_TOOLS = [
       required: ['filePath'],
     },
   },
+  {
+    name: 'layout_export_mfg',
+    description: '在 0 DRC 验收后通过无头 lceda-pro 一键导出嘉立创投产制造文件（Gerber.zip + BOM.csv + PickAndPlace.csv）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '.eprj3 工程目录路径' },
+        outDir: { type: 'string', description: '制造文件输出目录路径' },
+      },
+      required: ['path', 'outDir'],
+    },
+  },
 ];
 
 function summarizeResult(res) {
@@ -81,6 +93,9 @@ export function handleToolCall(name, args = {}) {
     case 'layout_validate_eprj3':
       if (!args.filePath) throw new Error('缺少 filePath 参数');
       return validateFormatFile(args.filePath);
+    case 'layout_export_mfg':
+      if (!args.path || !args.outDir) throw new Error('缺少 path 或 outDir 参数');
+      return exportManufacturingFiles(args.path, args.outDir);
     case 'layout_plan_preview':
       if (!args.path) throw new Error('缺少 path 参数');
       return summarizeResult(runLayoutPipeline(args.path, { stackupId: args.stackup, dryRun: true, withEda: false }));
