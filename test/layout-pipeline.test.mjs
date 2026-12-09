@@ -32,7 +32,11 @@ test('Case 1 (L-shaped concave board + cutout + USB 90Ω + SPI bus): 100% routed
     assert.equal(res.fullyRouted, true);
     assert.ok(res.pour.pours.length >= 1);
     assert.ok(res.benchmark.parasiticsSummary.differentialPairs.length === 1);
+    assert.equal(res.benchmark.signalIntegrity.differentialPairs[0].routingMode, 'COUPLED_PARALLEL');
+    assert.ok(res.benchmark.signalIntegrity.differentialPairs[0].coupledRatioPct >= 40);
     assert.ok(Math.abs(res.benchmark.parasiticsSummary.differentialPairs[0].achievedZdiffOhm - 90) < 2.0);
+    assert.ok(res.benchmark.optimized.miterStats.miterRatePct >= 50);
+    assert.equal(res.benchmark.offlineAudit.passed, true);
     assert.ok(res.benchmark.timingSummary.length >= 2);
     assert.ok(res.benchmark.timingSummary.every((t) => t.converged), `expected equal-length convergence: ${JSON.stringify(res.benchmark.timingSummary)}`);
 
@@ -122,6 +126,34 @@ test('Case 4 (Corrupted abnormal stream & rollback guard): graceful exit 1 and b
       /已自动回滚/,
     );
     assert.equal(fs.readFileSync(pcbPath, 'utf8'), before);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Case 5 (10-component 5-module stepped industrial board + 2 cutouts): coupled USB 90Ω + SPI + 45° miter + live 0-DRC', () => {
+  const tmpDir = copyCase('examples/case5-stm32-power-hs-board');
+  try {
+    const res = runLayoutPipeline(tmpDir, { dryRun: false, withEda: CLI.found });
+    assert.equal(res.ok, true);
+    assert.equal(res.benchmark.baseline.outOfBoundsComponents >= 8, true);
+    assert.equal(res.benchmark.optimized.outOfBoundsComponents, 0);
+    assert.equal(res.benchmark.optimized.overlappingComponents, 0);
+    assert.equal(res.benchmark.optimized.routabilityPct, 100);
+    assert.equal(res.benchmark.signalIntegrity.differentialPairs[0].routingMode, 'COUPLED_PARALLEL');
+    assert.ok(res.benchmark.signalIntegrity.differentialPairs[0].coupledRatioPct >= 50);
+    assert.ok(res.benchmark.optimized.miterStats.miterRatePct >= 60);
+    assert.equal(res.benchmark.offlineAudit.passed, true);
+    assert.ok(res.benchmark.timingSummary.every((t) => t.converged), `Case 5 timing: ${JSON.stringify(res.benchmark.timingSummary)}`);
+    assert.ok(res.benchmark.powerIntegrity.rails.length >= 2);
+
+    if (CLI.found) {
+      assert.equal(res.formatValidation?.ok, true);
+      assert.equal(res.edaLiveVerify?.ok, true);
+      assert.equal(res.edaLiveVerify?.pourRebuilt, true);
+      assert.equal(res.edaLiveVerify?.ratlineTotal, 0, `Case 5 live ratlines: ${JSON.stringify(res.edaLiveVerify)}`);
+      assert.equal(res.edaLiveVerify?.drcViolationCount, 0, `Case 5 live DRC: ${JSON.stringify(res.edaLiveVerify)}`);
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -19,12 +19,13 @@ fs.rmSync(reportsDir, { recursive: true, force: true });
 fs.mkdirSync(sandboxDir, { recursive: true });
 
 const cli = detectEdaCli();
-console.log('=== jlc-layout-ai Layout 工程师 AI 助手全流程 4 案例实测 ===');
+console.log('=== jlc-layout-ai Layout 工程师 AI 助手全流程 5 案例实测 ===');
 console.log(cli.found ? `✅ 嘉立创EDA CLI: ${cli.versionHeader} (${cli.executable})` : `⚠️ ${cli.hint}`);
 
 for (const [label, relDir, outName] of [
-  ['Case 1 L形凹板+挖孔+USB90Ω+SPI等长', 'examples/case1-lshape-mcu-usb', 'case1-lshape-mcu-usb'],
+  ['Case 1 L形凹板+挖孔+USB90Ω耦合差分+SPI等长', 'examples/case1-lshape-mcu-usb', 'case1-lshape-mcu-usb'],
   ['Case 2 八边形切角+中心开窗+100Ω差分', 'examples/case2-chamfered-sensor-cutout', 'case2-chamfered-sensor-cutout'],
+  ['Case 5 10器件工业阶梯双挖孔板(电源+MCU+USB耦合+SPI+I2C)', 'examples/case5-stm32-power-hs-board', 'case5-stm32-power-hs-board'],
 ]) {
   const dst = path.join(sandboxDir, outName);
   fs.cpSync(path.join(ROOT, relDir), dst, { recursive: true });
@@ -33,9 +34,11 @@ for (const [label, relDir, outName] of [
   fs.writeFileSync(path.join(reportsDir, `${outName}.html`), renderLayoutHtml(res), 'utf8');
   const base = res.benchmark.baseline;
   const opt = res.benchmark.optimized;
+  const si = res.benchmark.signalIntegrity;
   console.log(
     `\n[${label}]\n` +
       `  布通率=${base.routabilityPct}%->${opt.routabilityPct}% | HPWL=${base.hpwlMm}->${opt.hpwlMm}mm (-${opt.hpwlReductionPct}%) | 越界/碰撞=${base.outOfBoundsComponents}/${base.overlappingComponents}->${opt.outOfBoundsComponents}/${opt.overlappingComponents}\n` +
+      `  45°倒角=${si.miterStats.miterRatePct}% | 3W串扰合规=${si.crosstalk3w.compliancePct}% | 差分=${si.differentialPairs.map((d) => `${d.name}:${d.routingMode}(${d.coupledRatioPct}%)`).join(',')} | 离线自检=${res.benchmark.offlineAudit.totalGeometricErrors} Err\n` +
       `  铺铜=${opt.pourCount}块+${opt.stitchingViaCount}缝合孔 (L_GND ${base.gndReturnInductanceNh}->${opt.gndReturnInductanceNh}nH) | 等长收敛=${res.allEqualLengthConverged}\n` +
       `  formatValidate=${res.formatValidation?.ok} | 实机覆铜=${res.edaLiveVerify?.pourRebuilt} | 实机DRC=${res.edaLiveVerify?.drcViolationCount} | 实机飞线=${res.edaLiveVerify?.ratlineTotal}`,
   );

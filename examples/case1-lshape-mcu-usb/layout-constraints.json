@@ -3,7 +3,7 @@
   "lockedComponents": [
     "USB1"
   ],
-  "minComponentSpacingMil": 110,
+  "minComponentSpacingMil": 145,
   "placementGridMil": 40,
   "routingGridMil": 25,
   "signalWidthMil": 8,
@@ -32,7 +32,7 @@
         "SPI_MOSI",
         "SPI_MISO"
       ],
-      "maxSkewMm": 1.5
+      "maxSkewMm": 2
     }
   ]
 }

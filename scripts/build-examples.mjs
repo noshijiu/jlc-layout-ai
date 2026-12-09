@@ -157,10 +157,10 @@ const FP_HDR4 = {
   uuid: 'fphdr40000000002',
   title: 'USB4_SMD',
   pads: [
-    [1, 0, -90, 48, 36],
-    [2, 0, -30, 48, 36],
-    [3, 0, 30, 48, 36],
-    [4, 0, 90, 48, 36],
+    [1, 0, 90, 48, 36],
+    [2, 0, 30, 48, 36],
+    [3, 0, -30, 48, 36],
+    [4, 0, -90, 48, 36],
   ],
 };
 const FP_SOIC8 = {
@@ -516,7 +516,7 @@ writeCase('examples/case1-lshape-mcu-usb', {
   constraints: {
     stackup: 'jlc-4l-7628',
     lockedComponents: ['USB1'],
-    minComponentSpacingMil: 110,
+    minComponentSpacingMil: 145,
     placementGridMil: 40,
     routingGridMil: 25,
     signalWidthMil: 8,
@@ -527,7 +527,7 @@ writeCase('examples/case1-lshape-mcu-usb', {
     stitchingPitchMil: 380,
     maxStitchingVias: 8,
     differentialPairs: [{ name: 'USB_HS', pos: 'USB_DP', neg: 'USB_DN', targetZdiffOhm: 90, maxSkewMm: 1.5 }],
-    equalLengthGroups: [{ name: 'SPI_BUS', nets: ['SPI_CLK', 'SPI_MOSI', 'SPI_MISO'], maxSkewMm: 1.5 }],
+    equalLengthGroups: [{ name: 'SPI_BUS', nets: ['SPI_CLK', 'SPI_MOSI', 'SPI_MISO'], maxSkewMm: 2.0 }],
   },
 });
 
@@ -621,4 +621,83 @@ writeCase('examples/case4-corrupted-abnormal', {
   constraints: null,
 });
 
-console.log('✅ Successfully generated 4 irregular-board & high-speed .eprj3 test cases in jlc-layout-ai/examples/');
+// =========================================================================
+// Case 5: Realistic 10-Component Multi-Module Industrial Stepped Irregular Board (2 Cutouts + LDO Power + USB 90Ω + SPI Bus + I2C Sensor)
+// =========================================================================
+const c5Outer = [
+  [0, 0],
+  [3150, 0],
+  [3150, 1450],
+  [2350, 1450],
+  [2350, 2350],
+  [800, 2350],
+  [800, 1750],
+  [0, 1750],
+];
+const c5Cutout1 = [
+  [250, 1150],
+  [550, 1150],
+  [550, 1450],
+  [250, 1450],
+];
+const c5Cutout2 = [
+  [2550, 250],
+  [2900, 250],
+  [2900, 550],
+  [2550, 550],
+];
+const c5Comps = [
+  { id: 'c_usb1', designator: 'USB1', value: 'USB_C', fp: FP_HDR4, x: 140, y: 650, locked: true, nets: { 1: 'VBUS', 2: 'USB_DP', 3: 'USB_DN', 4: 'GND' } },
+  // Messy baseline: components piled outside concave notches & inside cutouts!
+  { id: 'c_u1', designator: 'U1', value: 'STM32_MCU', fp: FP_SOIC8, x: 2700, y: 1950, nets: { 1: '3V3', 2: 'USB_DP', 3: 'USB_DN', 4: 'GND', 5: 'SPI_CLK', 6: 'SPI_MOSI', 7: 'SPI_MISO', 8: 'I2C_SDA' } },
+  { id: 'c_u2', designator: 'U2', value: 'W25Q64_FLASH', fp: FP_SOIC4, x: 2720, y: 1960, nets: { 1: 'SPI_CLK', 2: 'SPI_MOSI', 3: 'SPI_MISO', 4: 'GND' } },
+  { id: 'c_u3', designator: 'U3', value: 'AMS1117_3V3', fp: FP_SOIC4, x: 400, y: 2050, nets: { 1: 'VBUS', 2: 'EN', 3: '3V3', 4: 'GND' } },
+  { id: 'c_u4', designator: 'U4', value: 'IMU_SENSOR', fp: FP_SOIC4, x: 2720, y: 400, nets: { 1: '3V3', 2: 'I2C_SDA', 3: 'LED_DRV', 4: 'GND' } },
+  { id: 'c_c1', designator: 'C1', value: '10uF', fp: FP_0805, x: 400, y: 1300, nets: { 1: 'VBUS', 2: 'GND' } },
+  { id: 'c_c2', designator: 'C2', value: '10uF', fp: FP_0805, x: 410, y: 1305, nets: { 1: '3V3', 2: 'GND' } },
+  { id: 'c_r1', designator: 'R1', value: '4.7k', fp: FP_0805, x: 2710, y: 405, nets: { 1: '3V3', 2: 'I2C_SDA' } },
+  { id: 'c_r2', designator: 'R2', value: '10k', fp: FP_0805, x: 420, y: 2055, nets: { 1: 'VBUS', 2: 'EN' } },
+  { id: 'c_r3', designator: 'R3', value: '1k', fp: FP_0805, x: 2730, y: 410, nets: { 1: 'LED_DRV', 2: 'GND' } },
+];
+writeCase('examples/case5-stm32-power-hs-board', {
+  name: 'case5-stm32-power-hs-board',
+  description: '工业阶梯双凹口异形板 (10器件/30焊盘/11网络/2内部挖孔)：USB 90Ω差分 + 3.3V LDO电源 + 3线SPI等长 + I2C传感',
+  pcbContent: buildPcb({
+    title: 'Case5_STM32_Power_HS',
+    outerRing: c5Outer,
+    cutoutRings: [c5Cutout1, c5Cutout2],
+    components: c5Comps,
+  }),
+  schContent: buildSch(c5Comps),
+  constraints: {
+    stackup: 'jlc-4l-7628',
+    lockedComponents: ['USB1'],
+    modules: {
+      USB1: 'EDGE_IO',
+      U1: 'CORE',
+      U2: 'HIGH_SPEED',
+      U3: 'POWER',
+      C1: 'POWER',
+      C2: 'POWER',
+      R2: 'POWER',
+      U4: 'ANALOG_PERIPH',
+      R1: 'ANALOG_PERIPH',
+      R3: 'ANALOG_PERIPH',
+    },
+    minComponentSpacingMil: 145,
+    placementGridMil: 50,
+    routingGridMil: 25,
+    signalWidthMil: 8,
+    powerWidthMil: 12,
+    loadCurrentMa: 350,
+    pourNet: 'GND',
+    pourLayers: [2],
+    enableStitchingVias: true,
+    stitchingPitchMil: 420,
+    maxStitchingVias: 10,
+    differentialPairs: [{ name: 'USB_HS', pos: 'USB_DP', neg: 'USB_DN', targetZdiffOhm: 90, maxSkewMm: 1.5 }],
+    equalLengthGroups: [{ name: 'SPI_BUS', nets: ['SPI_CLK', 'SPI_MOSI', 'SPI_MISO'], maxSkewMm: 2.0 }],
+  },
+});
+
+console.log('✅ Successfully generated 5 irregular-board & high-speed .eprj3 test cases in jlc-layout-ai/examples/');

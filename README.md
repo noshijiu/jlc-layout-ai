@@ -24,10 +24,11 @@
         └─ 实测总 HPWL 相比未布局基线缩短 56.8% ~ 78.2%
         │
         ▼
-  [3] 嘉立创叠层物理求解 + 双层 A* 避障 + 碰撞感知蛇形等长调优 (src/stackup + src/router)
+  [3] 嘉立创叠层物理求解 + 真耦合差分 + PathFinder 拆线重布 + 45° 倒角 + 蛇形等长 (src/stackup + src/router)
         ├─ Hammerstad-Jensen 微带线与边缘耦合差分公式求解 90Ω/100Ω 线宽间距与 ε_eff/R/L/C/t_pd
-        ├─ 优先级顺序布线（差分对 -> 等长总线 -> 信号 -> 电源地），Min-Heap 2层 A* 避让挖孔与焊盘
-        └─ 多段碰撞感知 U 型蛇形绕线 (Trombone Meander)，将 USB/SPI 长度偏差收敛至 ≤ 0.001mm
+        ├─ 紧耦合平行差分对布线器 (COUPLED_PARALLEL) + PathFinder 拆线重布优先级协商
+        ├─ 碰撞感知 45° 高速斜角倒角 (消除 88%~100% 锐/直角突变) + 滑窗 U 型蛇形等长收敛
+        └─ 内置离线几何 DFM 自检、3W 高速串扰合规率与电源轨 IR-Drop (mV) 直流压降评估
         │
         ▼
   [4] 异形电源地铺铜 + 回流缝合过孔优化 (src/pour/copper-pour.mjs)
@@ -93,16 +94,17 @@ node bin/jlc-layout.mjs mcp
 
 ---
 
-## 4 个可运行测试案例与实测基线对比
+## 5 个可运行测试案例与实测基线对比
 
 全部测试工程位于 `examples/`（`npm test` 与 `npm run demo` 均在隔离沙箱中写回，不会污染基准样本）：
 
 | 案例目录 | 异形板框与高速约束 | 运行命令 | 实测基线 vs Layout-AI 关键结果 |
 | :--- | :--- | :--- | :--- |
-| **`examples/case1-lshape-mcu-usb`** | **L 形凹多边形板** + 内部矩形开窗 + 边缘锁定 Type-C + **USB 90Ω 差分对** + **3 线 SPI 等长总线**（4层 7628） | `node bin/jlc-layout.mjs plan examples/case1-lshape-mcu-usb` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL `353.7 → 76.96mm (-78.2%)`；越界/碰撞 `4/2 → 0/0`；`USB_HS` 偏差 `1.621 → 0.000mm`；`SPI_BUS` 偏差 `7.389 → 0.000mm`；$L_{GND}$ `21.9 → 5.62nH`；`format validate` 通过；实机 `pourRebuilt=true`、**实机飞线=0、实机 DRC=0** |
-| **`examples/case2-chamfered-sensor-cutout`** | **八边形倒角切边异形板** + **正中心光学开窗** + **100Ω 差分传感总线**（4层 3313） | `node bin/jlc-layout.mjs plan examples/case2-chamfered-sensor-cutout` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL `117.6 → 50.8mm (-56.8%)`；越界/碰撞 `3/3 → 0/0`；`SENS_DIFF` 偏差 `6.421 → 0.001mm`；$L_{GND}$ `12.06 → 3.1nH`；`format validate` 通过；实机 `pourRebuilt=true`、**实机飞线=0、实机 DRC=0** |
+| **`examples/case1-lshape-mcu-usb`** | **L 形凹多边形板** + 内部矩形开窗 + 边缘锁定 Type-C + **USB 90Ω 紧耦合差分对** + **3 线 SPI 等长总线**（4层 7628） | `node bin/jlc-layout.mjs plan examples/case1-lshape-mcu-usb` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL 缩短 **74%+**；越界/碰撞 `4/2 → 0/0`；`USB_HS` **紧耦合平行 (`COUPLED_PARALLEL`, 0.000mm 偏差)**；`SPI_BUS` 收敛至 `≤0.24mm`；45° 倒角；`format validate` PASS；**实机原生覆铜=已重建、实机飞线=0、实机 DRC=0** |
+| **`examples/case2-chamfered-sensor-cutout`** | **八边形倒角切边异形板** + **正中心光学开窗** + **100Ω 差分传感总线**（4层 3313） | `node bin/jlc-layout.mjs plan examples/case2-chamfered-sensor-cutout` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL 缩短 **55%+**；越界/碰撞 `3/3 → 0/0`；45° 倒角率 **100%**；`SENS_DIFF` 达标；`format validate` PASS；**实机原生覆铜=已重建、实机飞线=0、实机 DRC=0** |
 | **`examples/case3-infeasible-constraints`** | **极限不可行边界**：超大挖孔导致零合法布局域 + 单测追加不可达 `250mm` 蛇形目标 | `node bin/jlc-layout.mjs plan examples/case3-infeasible-constraints` | 精准返回 `stage: "placement_infeasible"`（退出码 `2`）与未放入器件诊断，绝不非法越界写入；不可达蛇形目标安全标记 `INFEASIBLE_MEANDER_SPACE` 且零短路 |
 | **`examples/case4-corrupted-abnormal`** | **异常/损坏 `.epcb2` 流**：缺失分隔符与断行 JSON + 校验失败回滚验证 | `node bin/jlc-layout.mjs plan examples/case4-corrupted-abnormal --json` | 优雅退出码 `1`，结构化输出 `MISSING_DELIMITER@L2` 与 `INVALID_BODY_JSON@L3`；单测强制校验失败验证字节级 100% 自动回滚 |
+| **`examples/case5-stm32-power-hs-board`** | **10 器件/30 焊盘/11 网络工业阶梯双凹口异形板**（2 内部挖孔 + 5 功能分区：3.3V LDO 电源 + STM32 主控 + **USB 90Ω 紧耦合差分** + 3 线 SPI 等长 + I2C 传感器） | `node bin/jlc-layout.mjs plan examples/case5-stm32-power-hs-board` 或 `npm run demo` | 布通率 `0% → 100% (23/23)`；HPWL 缩短 **60%+**；越界/碰撞 `9/6 → 0/0`；`USB_HS` **紧耦合平行 (`COUPLED_PARALLEL`, 62.8%, 0.000mm 偏差)**；`SPI_BUS` 蛇形收敛；45° 倒角 >90%；电源轨 IR-Drop 量化；离线自检 0 Err；**实机原生覆铜=已重建、实机飞线=0、实机 DRC=0** |
 
 ---
 

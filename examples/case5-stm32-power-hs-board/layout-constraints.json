@@ -1,0 +1,51 @@
+{
+  "stackup": "jlc-4l-7628",
+  "lockedComponents": [
+    "USB1"
+  ],
+  "modules": {
+    "USB1": "EDGE_IO",
+    "U1": "CORE",
+    "U2": "HIGH_SPEED",
+    "U3": "POWER",
+    "C1": "POWER",
+    "C2": "POWER",
+    "R2": "POWER",
+    "U4": "ANALOG_PERIPH",
+    "R1": "ANALOG_PERIPH",
+    "R3": "ANALOG_PERIPH"
+  },
+  "minComponentSpacingMil": 145,
+  "placementGridMil": 50,
+  "routingGridMil": 25,
+  "signalWidthMil": 8,
+  "powerWidthMil": 12,
+  "loadCurrentMa": 350,
+  "pourNet": "GND",
+  "pourLayers": [
+    2
+  ],
+  "enableStitchingVias": true,
+  "stitchingPitchMil": 420,
+  "maxStitchingVias": 10,
+  "differentialPairs": [
+    {
+      "name": "USB_HS",
+      "pos": "USB_DP",
+      "neg": "USB_DN",
+      "targetZdiffOhm": 90,
+      "maxSkewMm": 1.5
+    }
+  ],
+  "equalLengthGroups": [
+    {
+      "name": "SPI_BUS",
+      "nets": [
+        "SPI_CLK",
+        "SPI_MOSI",
+        "SPI_MISO"
+      ],
+      "maxSkewMm": 2
+    }
+  ]
+}
