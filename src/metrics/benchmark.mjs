@@ -1,24 +1,27 @@
 /**
- * Baseline vs Optimized Quantitative Engineering Benchmark Evaluator.
- * Computes exact comparisons for:
+ * Baseline vs Optimized Quantitative Engineering Benchmark Evaluator v2.
+ * Evaluates:
  * - Placement feasibility (out-of-bounds / cutout intrusions / component overlaps)
- * - Routability (%) & Wirelength (mm)
- * - Equal-length / differential skew (mm) & Timing Margin (ps / %)
- * - Microstrip & via electrical parasitics (R_DC mOhm, L_total nH, C_total pF, Zdiff Ohm)
+ * - Routability (%) & HPWL / Wirelength (mm) & Rip-Up Negotiation Rounds
+ * - Signal Integrity: Differential Zdiff & Coupled Ratio (%), 45° Miter Elimination Rate (%),
+ *   Equal-Length Skew (mm) & Timing Margin (ps / %), 3W Crosstalk Compliance (%)
+ * - Power Integrity: Power Rail IR-Drop (mV @ loadCurrentMa), GND Return Loop Inductance (nH)
+ * - Offline Post-Layout Geometric DFM/DRC Audit
  */
 
 import { aabbIntersects, isBoxInFeasibleBoard } from '../geometry/polygon.mjs';
-import { computeNetParasitics, computeMicrostripPhysics } from '../stackup.mjs';
+import { computeMicrostripPhysics, computeNetParasitics } from '../stackup.mjs';
 import { milToMm, round } from '../units.mjs';
+import { runPostLayoutAudit } from './drc-audit.mjs';
+
+const POWER_RAIL_RE = /^(VCC|VDD|VBUS|VIN|VBAT|3V3|5V|12V|1V8|GND)$/i;
 
 function evaluatePlacementViolations(compStates, pcb, edgeMarginMil, keepouts) {
   let outOfBounds = 0;
   let overlaps = 0;
   for (let i = 0; i < compStates.length; i++) {
     const a = compStates[i];
-    if (!a.locked && !isBoxInFeasibleBoard(a.bbox, pcb.outerRing, keepouts, edgeMarginMil)) {
-      outOfBounds++;
-    }
+    if (!a.locked && !isBoxInFeasibleBoard(a.bbox, pcb.outerRing, keepouts, edgeMarginMil)) outOfBounds++;
     for (let j = i + 1; j < compStates.length; j++) {
       const b = compStates[j];
       if (a.layerId !== b.layerId) continue;
@@ -43,13 +46,11 @@ function estimateRoutedConnectivity(pads, traces) {
     totalPairs += needed;
     const netTraces = traces.filter((t) => t.net === net);
     if (netTraces.length === 0) continue;
-    // Count how many pads touch at least one trace endpoint
     let touched = 0;
     for (const p of npads) {
-      const hits = netTraces.some(
-        (t) => Math.hypot(t.startX - p.x, t.startY - p.y) < 35 || Math.hypot(t.endX - p.x, t.endY - p.y) < 35,
-      );
-      if (hits) touched++;
+      if (netTraces.some((t) => Math.hypot(t.startX - p.x, t.startY - p.y) < 35 || Math.hypot(t.endX - p.x, t.endY - p.y) < 35)) {
+        touched++;
+      }
     }
     routedPairs += Math.max(0, Math.min(needed, touched - 1));
   }
@@ -64,7 +65,6 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
   const keepouts = [...pcbBefore.cutoutRings, ...(constraints.keepouts || [])];
   const edgeMargin = Math.max(stackup.minEdgeClearanceMil, 16);
 
-  // 1. Baseline state metrics (before Layout-AI)
   const beforeComps = pcbBefore.components.map((c) => ({
     id: c.id,
     layerId: c.layerId,
@@ -78,13 +78,13 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
     2,
   );
 
-  // 2. Optimized state metrics (after Layout-AI)
   const afterComps = placementResult.componentUpdates.map((u) => ({
     id: u.component.id,
     layerId: u.component.layerId,
     locked: u.locked,
     bbox: u.bbox,
   }));
+  const placedPads = placementResult.componentUpdates.flatMap((u) => u.pads);
   const afterViol = evaluatePlacementViolations(afterComps, pcbBefore, edgeMargin, keepouts);
   const allAfterVias = [...routingResult.vias, ...pourResult.stitchingVias];
   const afterTraceLenMm = round(
@@ -92,9 +92,11 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
     2,
   );
 
-  // 3. Per-net electrical parasitics & timing margin
+  // Per-net electrical parasitics & Power Rail IR-Drop
   const netNames = [...pcbBefore.nets.keys()].filter((n) => (pcbBefore.nets.get(n)?.length || 0) >= 2);
   const perNetParasitics = {};
+  const powerIrDrop = [];
+  const loadCurrentMa = Number(constraints.loadCurrentMa || 300);
   let totalR = 0;
   let totalC = 0;
   let totalL = 0;
@@ -109,9 +111,16 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
     totalC += p.cTotalPf;
     totalL += p.lTotalNh;
     if (p.delayPs > maxDelayPs) maxDelayPs = p.delayPs;
+
+    if (POWER_RAIL_RE.test(net)) {
+      // Solid GND pour dramatically lowers effective GND sheet resistance
+      const effRMohm = net.toUpperCase() === 'GND' && pourResult.pours.length > 0 ? round(p.rDcMohm * 0.25, 2) : p.rDcMohm;
+      const irDropMv = round((effRMohm / 1000) * loadCurrentMa, 2);
+      powerIrDrop.push({ net, loadCurrentMa, effectiveRdcMohm: effRMohm, irDropMv });
+    }
   }
 
-  // Timing margin analysis for equal-length & differential groups
+  // Timing margin analysis
   const refPhys = computeMicrostripPhysics(stackup.minTraceWidthMm * 1.5, stackup);
   const timingSummary = routingResult.lengthMatchingResults.map((grp) => {
     const beforeSkewPs = round(grp.beforeSkewMm * refPhys.delayPsPerMm, 2);
@@ -134,7 +143,9 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
     };
   });
 
-  // Ground plane return-path inductance improvement estimate from solid pour + stitching vias
+  // Offline post-layout geometric DFM + 3W crosstalk audit
+  const offlineAudit = runPostLayoutAudit(pcbBefore, placedPads, routingResult.traces, allAfterVias, stackup, constraints);
+
   const gndPourApplied = pourResult.pours.length > 0;
   const stitchingCount = pourResult.stitchingVias.length;
   const estimatedGndReturnInductanceBeforeNh = round((perNetParasitics.GND?.lTotalNh || 12) + 8.5, 2);
@@ -165,6 +176,8 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
       routabilityPct: routingResult.routabilityPct,
       routedConnections: routingResult.routedConnections,
       totalConnections: routingResult.totalConnections,
+      ripupRoundsUsed: routingResult.ripupRoundsUsed || 0,
+      miterStats: routingResult.miterStats || { totalCorners: 0, miteredCorners: 0, miterRatePct: 0 },
       traceCount: routingResult.traces.length,
       traceLengthMm: afterTraceLenMm,
       viaCount: allAfterVias.length,
@@ -177,6 +190,16 @@ export function computeBenchmarkComparison(pcbBefore, placementResult, routingRe
         1,
       ),
     },
+    signalIntegrity: {
+      differentialPairs: routingResult.diffSolutions,
+      crosstalk3w: offlineAudit.crosstalk,
+      miterStats: routingResult.miterStats || { totalCorners: 0, miteredCorners: 0, miterRatePct: 0 },
+    },
+    powerIntegrity: {
+      loadCurrentMa,
+      rails: powerIrDrop,
+    },
+    offlineAudit,
     parasiticsSummary: {
       netCount: netNames.length,
       totalRdcMohm: round(totalR, 2),
