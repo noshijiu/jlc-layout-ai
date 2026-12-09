@@ -1,0 +1,121 @@
+# `jlc-layout-ai` — Layout 工程师 AI 助手（嘉立创 EDA `.eprj3` 异形板分区布局、高速等长/差分自动布线与铺铜优化工具链）
+
+> **参赛赛道**：工具生态赛道（确定性 Layout 求解引擎 + CLI + MCP Server + CI Gate）  
+> **统一参赛话题**：`#嘉立创EDA AI生态热身赛`
+
+`jlc-layout-ai` 面向 **嘉立创 EDA 专业版（JLCEDA Pro `.eprj3` + `lceda-pro` CLI）**，直击硬件开发中最耗时的 PCB Layout 闭环难题：给定原理图/网表、**复杂异形板框（凹多边形/切角 + 内部挖孔禁布区）**、嘉立创真实叠层与量产工艺约束，端到端完成**模块化功能分区布局 → 叠层阻抗求解与高速差分/等长蛇形绕线 → 异形电源地铺铜与缝合过孔优化 → 嘉立创 EDA 实机原生覆铜重建与零 DRC 闭环复验**，并输出**对标原始工程基线的量化评测报告（布通率、HPWL、时序裕量、$Z_{diff}$ 与逐网络 $R_{DC}/L/C$ 寄生参数）**。
+
+---
+
+## 核心技术架构
+
+```text
+  .eprj3 工程目录 (.eprj3 / pcb/*.epcb2 / sch/*/*.esch2 / layout-constraints.json)
+        │
+        ▼
+  [1] 无损 .eprj3 记录流解析与异形几何引擎 (src/eprj3 + src/geometry/polygon.mjs)
+        ├─ 自动按面积分离复杂异形外轮廓 (L形/倒角/圆弧) 与内部结构挖孔 (Cutout)
+        └─ 精确凹多边形 Ray-Casting 包含判定、凹角矩形越界检测与内缩多边形偏移
+        │
+        ▼
+  [2] 模块化功能分区 + 异形板约束感知布局器 (src/planner + src/placer)
+        ├─ 自动识别 EDGE_IO / CORE / HIGH_SPEED / POWER / ANALOG_PERIPH 功能域
+        ├─ 锁定边缘接插件，粗网全局搜索 + 多轮坐标下降微调，严格保证 0 越界、0 碰撞
+        └─ 实测总 HPWL 相比未布局基线缩短 56.8% ~ 78.2%
+        │
+        ▼
+  [3] 嘉立创叠层物理求解 + 双层 A* 避障 + 碰撞感知蛇形等长调优 (src/stackup + src/router)
+        ├─ Hammerstad-Jensen 微带线与边缘耦合差分公式求解 90Ω/100Ω 线宽间距与 ε_eff/R/L/C/t_pd
+        ├─ 优先级顺序布线（差分对 -> 等长总线 -> 信号 -> 电源地），Min-Heap 2层 A* 避让挖孔与焊盘
+        └─ 多段碰撞感知 U 型蛇形绕线 (Trombone Meander)，将 USB/SPI 长度偏差收敛至 ≤ 0.001mm
+        │
+        ▼
+  [4] 异形电源地铺铜 + 回流缝合过孔优化 (src/pour/copper-pour.mjs)
+        ├─ 沿任意凹多边形板框内缩生成合法 POUR 覆铜边框
+        └─ 在已布 GND 走线上打入回流锚点过孔 + 开阔区网格缝合过孔，显著降低地回路电感 L_GND
+        │
+        ▼
+  [5] 嘉立创 EDA 专业版实机双向闭环复验 (src/eda/cli-bridge.mjs)
+        ├─ 事务备份写回 .epcb2 -> 自动执行 `lceda-pro format validate`（失败字节级回滚）
+        └─ 无头启动 `lceda-pro open --headless true` -> 调用 `eda.pcb_PrimitivePour.rebuildAllCopperRegions()`
+           原生重建覆铜并 `save()` -> 实机 `getRatlines() == 0` 且 `pcb_Drc.checkDetailed() == 0` -> `--destroy` 清理
+        │
+        ▼
+  [6] 量化评测与多端工具生态交付
+        ├─ CLI (`jlc-layout`) + 零依赖标准 MCP Server (`jlc-layout mcp`, 5 工具) + GitHub Actions CI Gate
+        └─ Before vs After 双视图交互式离线 HTML/SVG 报告 & Markdown 基线对照表
+```
+
+---
+
+## 环境要求与快速运行
+
+- **Node.js**：`>= 20.0.0`（零第三方运行时依赖，克隆即跑，无需 `npm install`！）
+- **嘉立创 EDA 专业版（推荐）**：`v4.1.70+`（本机实测验证：`JLCEDA Pro 4.1.128.eafc08c8`），启用 `--with-eda` 时自动联动官方 `format validate`、原生覆铜重建与无头实机 DRC/飞线复验。
+
+```bash
+# 1. 克隆仓库
+git clone https://github.com/noshijiu/jlc-layout-ai.git
+cd jlc-layout-ai
+
+# 2. 探测本机嘉立创 EDA CLI 环境与内置真实叠层
+node bin/jlc-layout.mjs doctor
+node bin/jlc-layout.mjs stackups
+
+# 3. 运行全量单元测试与 4 大案例端到端验证（含实机无头覆铜重建 + 零 DRC/零飞线校验）
+npm test
+
+# 4. 一键运行 4 案例演示并生成 Before/After 双视图交互式 HTML/SVG 与 Markdown 量化报告
+npm run demo
+```
+
+---
+
+## 常用 CLI 命令
+
+```bash
+# 演练模式（Dry-Run 不修改原工程）：查看异形布局、差分阻抗、等长裕量与基线对比
+node bin/jlc-layout.mjs plan examples/case1-lshape-mcu-usb
+
+# 端到端写回 .epcb2 + 联动嘉立创 EDA 原生覆铜重建与零 DRC 复验 + 输出可视化报告
+node bin/jlc-layout.mjs run <你的.eprj3工程目录> \
+  --stackup jlc-4l-7628 \
+  --with-eda \
+  --report-md reports/benchmark.md \
+  --report-html reports/benchmark.html
+
+# 单独校验 .epcb2 / .esch2 源码流
+node bin/jlc-layout.mjs validate examples/case1-lshape-mcu-usb/pcb/PCB1.epcb2
+
+# 启动标准 MCP Server（JSON-RPC 2.0 over stdio），供 AI Agent 调用
+node bin/jlc-layout.mjs mcp
+```
+
+---
+
+## 4 个可运行测试案例与实测基线对比
+
+全部测试工程位于 `examples/`（`npm test` 与 `npm run demo` 均在隔离沙箱中写回，不会污染基准样本）：
+
+| 案例目录 | 异形板框与高速约束 | 运行命令 | 实测基线 vs Layout-AI 关键结果 |
+| :--- | :--- | :--- | :--- |
+| **`examples/case1-lshape-mcu-usb`** | **L 形凹多边形板** + 内部矩形开窗 + 边缘锁定 Type-C + **USB 90Ω 差分对** + **3 线 SPI 等长总线**（4层 7628） | `node bin/jlc-layout.mjs plan examples/case1-lshape-mcu-usb` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL `353.7 → 76.96mm (-78.2%)`；越界/碰撞 `4/2 → 0/0`；`USB_HS` 偏差 `1.621 → 0.000mm`；`SPI_BUS` 偏差 `7.389 → 0.000mm`；$L_{GND}$ `21.9 → 5.62nH`；`format validate` 通过；实机 `pourRebuilt=true`、**实机飞线=0、实机 DRC=0** |
+| **`examples/case2-chamfered-sensor-cutout`** | **八边形倒角切边异形板** + **正中心光学开窗** + **100Ω 差分传感总线**（4层 3313） | `node bin/jlc-layout.mjs plan examples/case2-chamfered-sensor-cutout` 或 `npm run demo` | 布通率 `0% → 100%`；HPWL `117.6 → 50.8mm (-56.8%)`；越界/碰撞 `3/3 → 0/0`；`SENS_DIFF` 偏差 `6.421 → 0.001mm`；$L_{GND}$ `12.06 → 3.1nH`；`format validate` 通过；实机 `pourRebuilt=true`、**实机飞线=0、实机 DRC=0** |
+| **`examples/case3-infeasible-constraints`** | **极限不可行边界**：超大挖孔导致零合法布局域 + 单测追加不可达 `250mm` 蛇形目标 | `node bin/jlc-layout.mjs plan examples/case3-infeasible-constraints` | 精准返回 `stage: "placement_infeasible"`（退出码 `2`）与未放入器件诊断，绝不非法越界写入；不可达蛇形目标安全标记 `INFEASIBLE_MEANDER_SPACE` 且零短路 |
+| **`examples/case4-corrupted-abnormal`** | **异常/损坏 `.epcb2` 流**：缺失分隔符与断行 JSON + 校验失败回滚验证 | `node bin/jlc-layout.mjs plan examples/case4-corrupted-abnormal --json` | 优雅退出码 `1`，结构化输出 `MISSING_DELIMITER@L2` 与 `INVALID_BODY_JSON@L3`；单测强制校验失败验证字节级 100% 自动回滚 |
+
+---
+
+## 目标验收表与文档索引
+
+- 📋 立项目标验收表与实测证据：[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)
+- 🤖 AI Agent & MCP Server 接入指南：[docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md)
+- ⚙️ GitHub Actions CI 基准门禁：[.github/workflows/jlc-layout-ci.yml](.github/workflows/jlc-layout-ci.yml)
+
+---
+
+## 许可证
+
+MIT License
+
+`#嘉立创EDA AI生态热身赛`
