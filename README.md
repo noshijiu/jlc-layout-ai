@@ -75,6 +75,9 @@ npm run demo
 ## 常用 CLI 命令
 
 ```bash
+# 自动识别任意 .eprj3 工程中的差分对、高速总线与锁定边缘接插件并生成约束配置
+node bin/jlc-layout.mjs init-constraints <你的.eprj3工程目录>
+
 # 演练模式（Dry-Run 不修改原工程）：查看异形布局、差分阻抗、等长裕量与基线对比
 node bin/jlc-layout.mjs plan examples/case1-lshape-mcu-usb
 
@@ -85,10 +88,13 @@ node bin/jlc-layout.mjs run <你的.eprj3工程目录> \
   --report-md reports/benchmark.md \
   --report-html reports/benchmark.html
 
+# 0 DRC 验收后一键无头导出嘉立创投产制造文件（Gerber.zip + BOM.csv + PickAndPlace.csv）
+node bin/jlc-layout.mjs export <你的.eprj3工程目录> --out reports/mfg
+
 # 单独校验 .epcb2 / .esch2 源码流
 node bin/jlc-layout.mjs validate examples/case1-lshape-mcu-usb/pcb/PCB1.epcb2
 
-# 启动标准 MCP Server（JSON-RPC 2.0 over stdio），供 AI Agent 调用
+# 启动标准 MCP Server（JSON-RPC 2.0 over stdio，6 个工具），供 AI Agent 调用
 node bin/jlc-layout.mjs mcp
 ```
 
@@ -108,11 +114,21 @@ node bin/jlc-layout.mjs mcp
 
 ---
 
-## 目标验收表与文档索引
+## 目标验收表、录屏脚本与文档索引
 
 - 📋 立项目标验收表与实测证据：[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)
-- 🤖 AI Agent & MCP Server 接入指南：[docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md)
+- 🤖 AI Agent & MCP Server（6 工具）接入指南：[docs/MCP_INTEGRATION.md](docs/MCP_INTEGRATION.md)
+- 🎬 2.5 分钟演示视频录屏脚本：[docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md)
+- ✅ 赛事提交前核对清单：[docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md)
 - ⚙️ GitHub Actions CI 基准门禁：[.github/workflows/jlc-layout-ci.yml](.github/workflows/jlc-layout-ci.yml)
+
+---
+
+## 现有限制与适用边界
+
+- **布线层数**：当前内置网格布线器面向 2 层及 4 层板（顶层 L1 + 底层 L2 布线、底层/内层完整地平面），暂未对内电层执行盲埋孔（HDI Microvia）扇出布线。
+- **封装密度**：面向常规中小规模单板与模块板（0805/0603/0402、SOIC/QFP/连接器等）；对于超细间距 BGA（< 0.4mm pitch）或千根以上高速 DDR4/PCIe 总线，建议将本工具输出的分区布局、叠层规则与预处理布线导入嘉立创 EDA 专业版后进行人工交互精调。
+- **离线/在线差异**：无头实机覆铜重建、实机 `pcb_Drc.checkDetailed()` 与 Gerber/BOM/坐标文件导出需本机安装嘉立创 EDA 专业版 `v4.1.70+`；无客户端环境（如 GitHub Actions Ubuntu CI）自动以离线模式完成全部几何、物理、布线、等长与离线零错误自检。
 
 ---
 

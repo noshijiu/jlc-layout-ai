@@ -18,7 +18,7 @@
 }
 ```
 
-## 二、暴露的 5 个标准 MCP 工具
+## 二、暴露的 6 个标准 MCP 工具
 
 | 工具名称 | 功能说明 | 主要参数 |
 | :--- | :--- | :--- |
@@ -27,3 +27,4 @@
 | `layout_plan_preview` | 演练模式（Dry-Run）：执行异形分区布局、差分/等长布线与铺铜计算，返回基线对比指标（不改盘） | `path` (必填), `stackup` |
 | `layout_run_pipeline` | 端到端写回 `.epcb2`，并自动联动 `lceda-pro format validate` + 原生覆铜重建 + 实机零 DRC/零飞线复验 | `path` (必填), `stackup`, `withEda` |
 | `layout_validate_eprj3` | 调用 `lceda-pro format validate` 校验 `.epcb2` / `.esch2` 源码流 | `filePath` (必填) |
+| `layout_export_mfg` | 0 DRC 验收后通过无头 `lceda-pro` 一键导出投产制造文件（Gerber.zip + BOM.csv + PickAndPlace.csv） | `path` (必填), `outDir` (必填) |
